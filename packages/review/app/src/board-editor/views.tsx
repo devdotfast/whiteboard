@@ -150,17 +150,19 @@ class RichBlockView extends ReactView {
     // after it leaves that focus where it is.
     this.dom.addEventListener(
       "mousedown",
-      () =>
+      (event) => {
+        if (event.button !== 0) return;
         setTimeout(() => {
           const pos = this.getPos();
 
-          if (pos === undefined || this.selected) return;
+          if (pos === undefined || this.view.isDestroyed) return;
           this.view.dispatch(
             this.view.state.tr.setSelection(
               NodeSelection.create(this.view.state.doc, pos),
             ),
           );
-        }),
+        });
+      },
       true,
     );
     this.show();
