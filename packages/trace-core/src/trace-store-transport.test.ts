@@ -48,7 +48,7 @@ const SESSION_ID = "session-0001";
 
 function testTarget(storeId: string): TraceRepositoryTarget {
   return {
-    origin: "https://app.dev.fast",
+    origin: "https://app.whiteboard.build",
     repositoryId: REPOSITORY_ID,
     storeId,
     name: "acme/app",
@@ -125,7 +125,7 @@ describe("trace-store-transport", () => {
     await allowTraceRepository({
       repositoryId: REPOSITORY_ID,
       name: "acme/app",
-      origin: "https://app.dev.fast",
+      origin: "https://app.whiteboard.build",
     });
   });
 

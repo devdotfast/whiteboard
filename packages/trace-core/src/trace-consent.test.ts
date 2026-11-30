@@ -207,7 +207,7 @@ describe("trace user config", () => {
       {
         repositoryId: 2,
         name: "acme/other",
-        enabledOrigins: ["https://app.dev.fast"],
+        enabledOrigins: ["https://app.whiteboard.build"],
         allowedAt: "2026-09-01T00:00:00Z",
       },
     ]);

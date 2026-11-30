@@ -9,6 +9,7 @@ import {
   capabilitySchema,
   shareBundleSchema,
 } from "@dev.fast/review-share-protocol";
+import { storeOriginKey } from "@dev.fast/trace-core";
 import {
   type Pins,
   ReviewInputError,
@@ -228,11 +229,10 @@ function liftSharedLenses(stored: JsonObject, migrated: JsonValue): JsonObject {
 
 /** Names a share link: reopening it finds the copy it made. */
 export function shareKey(origin: string, capability: string) {
-  const url = new URL(origin);
   capabilitySchema.parse(capability);
 
   return createHash("sha256")
-    .update(JSON.stringify([url.origin, capability]))
+    .update(JSON.stringify([storeOriginKey(origin), capability]))
     .digest("hex");
 }
 

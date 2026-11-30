@@ -1,4 +1,8 @@
-import { DEFAULT_STORE_ORIGIN, readStoreAuth } from "@dev.fast/trace-core";
+import {
+  DEFAULT_STORE_ORIGIN,
+  normalizeStoreOrigin,
+  readStoreAuth,
+} from "@dev.fast/trace-core";
 import { ReviewInputError } from "@dev.fast/whiteboard-document";
 
 /** CI credentials stay in the server environment and are never persisted to a profile. */
@@ -37,5 +41,5 @@ export async function readSharingAuth(env: NodeJS.ProcessEnv = process.env) {
       "DEV_REVIEW_SHARE_ORIGIN must be a bare HTTPS origin.",
     );
 
-  return { origin: url.origin, token };
+  return { origin: normalizeStoreOrigin(url.origin), token };
 }

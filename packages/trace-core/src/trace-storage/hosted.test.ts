@@ -43,7 +43,7 @@ import { TraceStorageDeniedError } from "./types";
 
 const REPOSITORY_ID = 321;
 
-const ORIGIN = "https://app.dev.fast";
+const ORIGIN = "https://app.whiteboard.build";
 
 function sessionRecord(sessionId: string, text: string): string {
   return [
@@ -360,7 +360,7 @@ describe("hosted trace storage", () => {
     expect(storage?.offline).toBe(true);
     expect(warnings).toEqual([
       expect.stringContaining(
-        "logged in to https://other.dev.fast, not the selected store https://app.dev.fast",
+        "logged in to https://other.dev.fast, not the selected store https://app.whiteboard.build",
       ),
     ]);
     expect(

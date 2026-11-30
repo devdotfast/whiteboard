@@ -408,7 +408,7 @@ describe("trace storage commands", () => {
     });
 
     describe("hosted", () => {
-      const origin = "https://app.dev.fast";
+      const origin = "https://app.whiteboard.build";
       const storeId = "0123456789abcdef0123456789abcdef";
 
       function storeClient(body: JsonValue) {
