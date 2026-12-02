@@ -255,6 +255,7 @@ fn a_fold_whose_matched_partner_holds_changes_stays_open() {
                     end_column: 1,
                 })
                 .collect(),
+            highlighted: vec![],
         },
     };
     // The rhs leaf paired with the lhs leaf `lhs`, whose id is also its

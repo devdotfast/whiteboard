@@ -343,7 +343,7 @@ class DiffViewController extends Disposable implements ReviewDiffViewHandle {
 			const instantiation = withLens(structural.instantiation, selected, lens, store, () => this.progress, this.progressChanged.event, !!viewed, !!this.spec.document);
 			// Find ignores viewed state; folds come from the view.
 			const sectionsOnly = () => this.progress?.sections && { sections: this.progress.sections, files: [] };
-			const findIndex = store.add(new DiffFindIndex(withLens(structural.instantiation, selected, lens, store, sectionsOnly, Event.None), selected, lens));
+			const findIndex = store.add(new DiffFindIndex(withLens(structural.instantiation, selected, lens, store, sectionsOnly, Event.None, false, false, false), selected, lens));
 			// The input owns the text-model references its view model resolves, so
 			// this handle disposes it alongside the view.
 			const input = store.add(instantiation.createInstance(ReviewFilesEditorInput, sourceUri, selected,

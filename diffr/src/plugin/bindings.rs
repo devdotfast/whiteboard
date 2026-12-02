@@ -101,9 +101,18 @@ impl From<cursor::RegionView> for types::Region {
                 cursor::Kind::Leaf {
                     alignment_id,
                     changed,
+                    highlighted,
                 } => types::Kind::Leaf(types::Leaf {
                     alignment_id,
                     changed: changed
+                        .into_iter()
+                        .map(|span| types::Span {
+                            line: span.line,
+                            start_column: span.start_column,
+                            end_column: span.end_column,
+                        })
+                        .collect(),
+                    highlighted: highlighted
                         .into_iter()
                         .map(|span| types::Span {
                             line: span.line,

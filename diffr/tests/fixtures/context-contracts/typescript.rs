@@ -1561,3 +1561,167 @@ in the saved JSON, then run diffr pprint again. Full text and children are prese
 "#
     );
 }
+
+// Contracts: bracketed-argument
+#[test]
+fn bracketed_argument_keeps_its_brackets_lines() {
+    // Setup
+    let before = r#"export const comment = table(
+  "comment",
+  {
+    id: text("id"),
+    one: text("one"),
+    two: text("two"),
+    three: text("three"),
+    four: text("four"),
+    five: text("five"),
+    six: text("six"),
+  },
+  (t) => [index("comment_idx").on(t.id)],
+  (t) => {
+    check(t);
+    audit(t);
+    record(t);
+  },
+);
+"#;
+    let after = r#"export const comment = table(
+  "comment",
+  {
+    id: text("id"),
+    one: text("one"),
+    two: text("two"),
+    three: text("three"),
+    four: text("four"),
+    five: text("five"),
+    six: text("six"),
+    seven: text("seven"),
+  },
+  (t) => [index("comment_idx").on(t.id)],
+  (t) => {
+    check(t);
+    audit(t);
+    record(t);
+  },
+);
+"#;
+
+    // Action: run the structural diff, context plugin and Rust pprint.
+    let actual = pprint_diff("example.ts", before, after, 1);
+
+    // Assertion: the `{` the change sits in keeps its line with its `},`;
+    // the unchanged `(t) => {` beside it stays folded.
+    assert_eq!(
+        actual,
+        r#"base/example.ts → head/example.ts — base → head
+ base  head
+    1     1   export const comment = table(
+    2     2     "comment",
+    3     3     {
+              … base 4–9 / head 4–9 collapsed [fold_state_id=6] …
+   10    10       six: text("six"),
+         11 +     seven: text("seven"),
+   11    12     },
+              … base 12–17 / head 13–18 collapsed [fold_state_id=42] …
+   18    19   );
+
+[More context: set visibility.collapsed=false for the indicated fold_state_id
+in the saved JSON, then run diffr pprint again. Full text and children are present.]
+"#
+    );
+}
+
+// Contracts: function-shell, binding-shell
+#[test]
+fn highlighted_inner_function_in_unchanged_file_frames_without_dangling_neighbors() {
+    // Setup: modeled on cloudboard's `apps/agents/src/thread-progress.ts` where a
+    // tour step highlights `const follow = ... };` inside `export function threadProgress`.
+    let source = r#"import { draftOf } from "./work.ts";
+
+const HEARTBEAT_MS = 30_000;
+const THINKING = { kind: "thinking" };
+
+export function threadProgress(deps: {
+  row(id: string): Promise<unknown>;
+  draft(id: string): Promise<unknown>;
+  keep(work: Promise<unknown>): void;
+}) {
+  const threads = new Map<string, Thread>();
+
+  const show = (id: string, thread: Thread) => {
+    thread.shown = true;
+    return send(thread, () => deps.row(id));
+  };
+
+  /** A view with a run shows the row and its draft. */
+  const follow = (id: string, thread: Thread, view: View) => {
+    const draft = draftOf(view);
+    if (!draft) return;
+    if (!thread.shown) {
+      if (thread.replied && thread.replied.heard === draft.heard) return;
+      delete thread.replied;
+      void show(id, thread);
+    }
+    return send(thread, () => deps.draft(id));
+  };
+
+  return {
+    begin(id: string) {
+      threads.set(id, { shown: false });
+    },
+    end(id: string) {
+      threads.delete(id);
+    },
+  };
+}
+"#;
+
+    // Action: highlight `const follow = ... };` (0-based half-open lines 18..28) with
+    // contextLines = 3 (diffr's default).
+    let actual = super::pprint_highlighted(
+        "thread-progress.ts",
+        source,
+        source,
+        &[(18, 28)],
+        &[(18, 28)],
+        3,
+    );
+
+    // Assertion: keeps `export function threadProgress(deps: { ... }) {`,
+    // outlines neighboring `const show` and `return { ... }` cleanly with their
+    // closers, and marks the highlighted `const follow = ... };` with `*`.
+    assert_eq!(
+        actual,
+        r#"base/thread-progress.ts → head/thread-progress.ts — base → head
+ base  head
+              … base 1–5 / head 1–5 collapsed [fold_state_id=133] …
+    6     6   export function threadProgress(deps: {
+              … base 7–9 / head 7–9 collapsed [fold_state_id=12] …
+   10    10   }) {
+              … base 11–12 / head 11–12 collapsed [fold_state_id=131] …
+   13    13     const show = (id: string, thread: Thread) => {
+              … base 14–15 / head 14–15 collapsed [fold_state_id=20] …
+   16    16     };
+   17    17
+   18    18     /** A view with a run shows the row and its draft. */
+   19    19 *   const follow = (id: string, thread: Thread, view: View) => {
+   20    20 *     const draft = draftOf(view);
+   21    21 *     if (!draft) return;
+   22    22 *     if (!thread.shown) {
+   23    23 *       if (thread.replied && thread.replied.heard === draft.heard) return;
+   24    24 *       delete thread.replied;
+   25    25 *       void show(id, thread);
+   26    26 *     }
+   27    27 *     return send(thread, () => deps.draft(id));
+   28    28 *   };
+   29    29
+   30    30     return {
+              … base 31–36 / head 31–36 collapsed [fold_state_id=52] …
+   37    37     };
+   38    38   }
+
+[More context: set visibility.collapsed=false for the indicated fold_state_id
+in the saved JSON, then run diffr pprint again. Full text and children are present.]
+"#
+    );
+}

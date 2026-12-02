@@ -34,7 +34,9 @@ import type { ReviewFilesEditorEntry } from "./reviewFilesDiffView.js";
 import { InlineLineNumbers, type ReviewLineNumbersSetting } from "./reviewLineNumbers.js";
 import { StructuralFoldControls, StructuralFoldHover } from "./reviewStructuralFolds.js";
 import { REVIEW_API_SOURCE_SCHEME } from "../common/reviewSourceView.js";
+import type { ReviewDiffLens } from "../common/reviewProtocol.js";
 import type { StructuralViewedState } from "./reviewStructuralViewed.js";
+import { collapsedFoldStates, shapeTextDiff, shapeUnchangedFile } from "./diffrWeb.js";
 
 /** View-owned Monaco providers and editor listeners; comparison state lives in session. */
 export function createStructuralDiffEditors(
@@ -161,6 +163,38 @@ export class StructuralDiffProvider implements IDocumentDiffProvider {
 			(id) => this.session.isRegionCollapsed(path, id),
 			true,
 		).map(gap => ({ ...gap, foldControl: false, breadcrumbs: false })) : undefined;
+	}
+	/**
+	 * Re-shape this file with diffr's real `context` plugin via `diffr-web` so
+	 * highlighted lens ranges (changed, unchanged, or in an unchanged file) get
+	 * full syntax framing alongside any real diff changes.
+	 */
+	async shapeForLens(
+		ranges: ReviewDiffLens['ranges'],
+		previousPath?: string,
+		unchangedText?: string,
+	): Promise<IDocumentDiff['contextGaps'] | undefined> {
+		const path = this.path;
+		if (!path || ranges.length === 0) {
+			return undefined;
+		}
+		const diff = this.session.getTextDiff(path);
+		const shaped = diff
+			? await shapeTextDiff(path, previousPath, diff, ranges)
+			: this.unchanged.has(path) && unchangedText !== undefined
+				? await shapeUnchangedFile(path, unchangedText, ranges)
+				: undefined;
+		if (!shaped) {
+			return undefined;
+		}
+		const collapsed = collapsedFoldStates(shaped);
+		return structuralContextGaps(
+			shaped,
+			(id) => collapsed.has(id),
+			(id) => (collapsed.has(id) ? true : undefined),
+			false,
+			false,
+		).map(gap => ({ ...gap, foldControl: false, breadcrumbs: false }));
 	}
 	async computeDiff(...[original, modified, _options, token]: Parameters<IDocumentDiffProvider["computeDiff"]>): Promise<IDocumentDiff> {
 		if (token.isCancellationRequested) throw new CancellationError();

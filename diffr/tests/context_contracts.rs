@@ -143,6 +143,56 @@ fn pprint_diff(path: &str, before: &str, after: &str, context_lines: u32) -> Str
     pprint_after_opening(path, before, after, context_lines, &[])
 }
 
+/// Diff `before` vs `after` (identical for an unchanged file) with highlighted
+/// 0-based half-open line ranges via `diffr-web`, then format with `diffr pprint`.
+fn pprint_highlighted(
+    path: &str,
+    before: &str,
+    after: &str,
+    lhs_highlights: &[(u32, u32)],
+    rhs_highlights: &[(u32, u32)],
+    context_lines: u32,
+) -> String {
+    let differ = diffr_web::Differ::from_default_config().unwrap();
+    let request = serde_json::json!({
+        "status": "modified",
+        "lhs": { "path": format!("base/{path}"), "text": before },
+        "rhs": { "path": format!("head/{path}"), "text": after },
+        "highlights": { "lhs": lhs_highlights, "rhs": rhs_highlights },
+        "contextLines": context_lines,
+    });
+    let response: serde_json::Value =
+        serde_json::from_str(&differ.diff_json_str(&request.to_string()).unwrap()).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let stream = work.path().join("diff.ndjson");
+    let start = serde_json::json!({
+        "type": "start",
+        "version": 3,
+        "lhs": { "type": "path", "path": "base" },
+        "rhs": { "type": "path", "path": "head" },
+        "files": [],
+    });
+    std::fs::write(
+        &stream,
+        format!(
+            "{start}\n{}\n{{\"type\":\"complete\",\"succeeded\":1,\"failed\":0}}\n",
+            response["event"]
+        ),
+    )
+    .unwrap();
+    let printed = get_base_command()
+        .arg("pprint")
+        .arg(&stream)
+        .output()
+        .unwrap();
+    assert!(
+        printed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&printed.stderr)
+    );
+    String::from_utf8(printed.stdout).unwrap()
+}
+
 /// Locate a fold by its original, one-based after-source line, rather than by
 /// unstable region IDs. Each action opens only that fold's own state.
 enum OpenFold {

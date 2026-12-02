@@ -20,6 +20,9 @@ pub struct DiffOptions {
     pub by_line: Option<FallbackCause>,
     /// Collect highlight captures from each parsed side.
     pub syntax: bool,
+    /// Extract paired syntax folds even when `lhs == rhs`, so shape plugins
+    /// can frame highlighted ranges inside unchanged files.
+    pub parse_unchanged: bool,
 }
 
 impl Default for DiffOptions {
@@ -31,6 +34,7 @@ impl Default for DiffOptions {
             ignore_comments: false,
             by_line: None,
             syntax: false,
+            parse_unchanged: false,
         }
     }
 }

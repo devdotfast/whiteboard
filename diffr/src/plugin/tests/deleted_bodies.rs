@@ -27,6 +27,7 @@ fn leaf(id: u32, alignment: u32, start: u32, end: u32) -> Region {
             alignment_id: alignment,
             pair: None,
             changed: vec![],
+            highlighted: vec![],
         },
     }
 }

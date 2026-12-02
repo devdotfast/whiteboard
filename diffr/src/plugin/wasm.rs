@@ -121,43 +121,26 @@ async fn walk(
     configured: ResourceAny,
     cursor: &Resource<Cursor>,
 ) -> anyhow::Result<()> {
-    let mut after = None;
-    while let Some(node) = next_child(accessor, cursor, None, after)? {
-        subtree(accessor, plugin, configured, cursor, node).await?;
-        after = Some(node);
-    }
-    Ok(())
-}
-
-/// Visit `node` before and after its children.
-async fn subtree(
-    accessor: &Accessor<State>,
-    plugin: &GuestPlugin<'_>,
-    configured: ResourceAny,
-    cursor: &Resource<Cursor>,
-    node: u32,
-) -> anyhow::Result<()> {
-    let visit = async |phase| -> anyhow::Result<bool> {
-        accessor.with(|mut access| -> anyhow::Result<()> {
-            access.data_mut().table.get_mut(cursor)?.id = node;
-            Ok(())
-        })?;
-        let borrowed = Resource::new_borrow(cursor.rep());
-        plugin
-            .call_visit(accessor, configured, borrowed, phase)
-            .await?
-            .map_err(anyhow::Error::msg)
-    };
-    if !visit(types::Visit::Pre).await? {
-        return Ok(());
-    }
-    let mut after = None;
-    while let Some(child) = next_child(accessor, cursor, Some(node), after)? {
-        Box::pin(subtree(accessor, plugin, configured, cursor, child)).await?;
-        after = Some(child);
-    }
-    visit(types::Visit::Post).await?;
-    Ok(())
+    use diffr_core::plugin::walk::{walk as walk_tree, VisitPhase};
+    walk_tree(
+        &|parent, after| next_child(accessor, cursor, parent, after),
+        &|node, phase| async move {
+            accessor.with(|mut access| -> anyhow::Result<()> {
+                access.data_mut().table.get_mut(cursor)?.id = node;
+                Ok(())
+            })?;
+            let borrowed = Resource::new_borrow(cursor.rep());
+            let phase = match phase {
+                VisitPhase::Pre => types::Visit::Pre,
+                VisitPhase::Post => types::Visit::Post,
+            };
+            plugin
+                .call_visit(accessor, configured, borrowed, phase)
+                .await?
+                .map_err(anyhow::Error::msg)
+        },
+    )
+    .await
 }
 
 fn next_child(
@@ -258,6 +241,14 @@ impl bindings::diffr::plugin::host::HostCursor for State {
         id: u32,
     ) -> wasmtime::Result<Result<bool, MoveError>> {
         Ok(self.table.get(&c)?.has_changes(id).map_err(Into::into))
+    }
+
+    fn has_highlights(
+        &mut self,
+        c: Resource<Cursor>,
+        id: u32,
+    ) -> wasmtime::Result<Result<bool, MoveError>> {
+        Ok(self.table.get(&c)?.has_highlights(id).map_err(Into::into))
     }
     fn paired_leaf(
         &mut self,
