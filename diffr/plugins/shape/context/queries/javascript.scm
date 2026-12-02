@@ -52,6 +52,13 @@
 
 ((arguments "(" @fold.open . (_) @fold.indent ")" @fold.close) @fold
   (#match? @fold "\\n") (#set! tag "context:body"))
+; A change inside a bracketed argument or value keeps the line its `{` or
+; `[` opens on and the line its `}` or `]` closes on.
+((arguments "(" @fold.open . (_) @fold.indent ")" @fold.close) @fold
+  (#match? @fold "\\n") (#set! tag "context:delimiters"))
+([
+  (object "{" @fold.open . (_) @fold.indent "}" @fold.close)
+  (array "[" @fold.open . (_) @fold.indent "]" @fold.close)] @fold (#set! tag "context:delimiters"))
 
 ([(export_statement)
   (new_expression) (function_expression) (throw_statement)] @fold
