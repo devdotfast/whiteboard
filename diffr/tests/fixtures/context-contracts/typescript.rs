@@ -1561,3 +1561,72 @@ in the saved JSON, then run diffr pprint again. Full text and children are prese
 "#
     );
 }
+
+// Contracts: bracketed-argument
+#[test]
+fn bracketed_argument_keeps_its_brackets_lines() {
+    // Setup
+    let before = r#"export const comment = table(
+  "comment",
+  {
+    id: text("id"),
+    one: text("one"),
+    two: text("two"),
+    three: text("three"),
+    four: text("four"),
+    five: text("five"),
+    six: text("six"),
+  },
+  (t) => [index("comment_idx").on(t.id)],
+  (t) => {
+    check(t);
+    audit(t);
+    record(t);
+  },
+);
+"#;
+    let after = r#"export const comment = table(
+  "comment",
+  {
+    id: text("id"),
+    one: text("one"),
+    two: text("two"),
+    three: text("three"),
+    four: text("four"),
+    five: text("five"),
+    six: text("six"),
+    seven: text("seven"),
+  },
+  (t) => [index("comment_idx").on(t.id)],
+  (t) => {
+    check(t);
+    audit(t);
+    record(t);
+  },
+);
+"#;
+
+    // Action: run the structural diff, context plugin and Rust pprint.
+    let actual = pprint_diff("example.ts", before, after, 1);
+
+    // Assertion: the `{` the change sits in keeps its line with its `},`;
+    // the unchanged `(t) => {` beside it stays folded.
+    assert_eq!(
+        actual,
+        r#"base/example.ts → head/example.ts — base → head
+ base  head
+    1     1   export const comment = table(
+    2     2     "comment",
+    3     3     {
+              … base 4–9 / head 4–9 collapsed [fold_state_id=6] …
+   10    10       six: text("six"),
+         11 +     seven: text("seven"),
+   11    12     },
+              … base 12–17 / head 13–18 collapsed [fold_state_id=42] …
+   18    19   );
+
+[More context: set visibility.collapsed=false for the indicated fold_state_id
+in the saved JSON, then run diffr pprint again. Full text and children are present.]
+"#
+    );
+}

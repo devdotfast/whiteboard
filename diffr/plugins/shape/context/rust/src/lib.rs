@@ -283,15 +283,25 @@ fn keep_region(cursor: &Cursor, id: u32) -> Result<bool, String> {
 }
 
 /// The lines that frame a change: the first and last line of each changed
-/// scope around a region, and the line before and after each clause body
-/// of each changed branch statement around it.
+/// scope around a region, the line before and after each clause body of
+/// each changed branch statement around it, and the line before and after
+/// each changed body of each changed `context:delimiters` region around it:
+/// the lines a bracketed argument's `{` and `}` sit on.
 fn edges(cursor: &Cursor, id: u32) -> Result<Vec<u32>, String> {
     let mut edges = Vec::new();
     for ancestor in cursor.ancestors(id)? {
         let scope = tagged(&ancestor, "context:scope");
         let branches = tagged(&ancestor, "context:branches");
-        if !(scope || branches) || !changed(cursor, ancestor.id)? {
+        let delimiters = tagged(&ancestor, "context:delimiters");
+        if !(scope || branches || delimiters) || !changed(cursor, ancestor.id)? {
             continue;
+        }
+        if delimiters {
+            for body in bodies(cursor, ancestor.id)? {
+                if changed(cursor, body.id)? {
+                    edges.extend([body.range.start.line.saturating_sub(1), body.range.end.line]);
+                }
+            }
         }
         if scope {
             edges.push(ancestor.range.start.line);
