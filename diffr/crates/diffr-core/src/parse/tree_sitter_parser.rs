@@ -1,7 +1,9 @@
 //! Language syntax metadata and parser-agnostic AST-to-[`Syntax`] conversion.
 
 use super::folds;
-use super::tree::{ParsedFile, SyntaxCursor, SyntaxNode, SyntaxTree};
+use super::tree::{
+    FoldMatchInput, HighlightCaptureInput, ParsedFile, SyntaxCursor, SyntaxNode, SyntaxTree,
+};
 use std::sync::{LazyLock, Mutex};
 
 use line_numbers::{LineNumber, LinePositions};
@@ -14,6 +16,7 @@ use crate::options::DiffOptions;
 use crate::parse::guess_language as guess;
 use crate::parse::syntax::{AtomKind, Syntax};
 
+#[cfg(feature = "native-grammars")]
 pub use super::native::{parse, print_tree, to_tree};
 
 /// A language may contain certain nodes that are in other languages
@@ -965,6 +968,34 @@ pub(crate) fn record_highlight_name(
     }
 }
 
+pub(crate) fn classify_captures(
+    highlights: &[HighlightCaptureInput],
+    fold_matches: &[FoldMatchInput],
+    src: &str,
+) -> Result<HighlightedNodeIds, folds::Conflict> {
+    let mut comment_ids = DftHashSet::default();
+    let mut keyword_ids = DftHashSet::default();
+    let mut string_ids = DftHashSet::default();
+    let mut type_ids = DftHashSet::default();
+    for c in highlights {
+        record_highlight_name(
+            &c.name,
+            c.node_id,
+            &mut comment_ids,
+            &mut keyword_ids,
+            &mut string_ids,
+            &mut type_ids,
+        );
+    }
+    Ok(HighlightedNodeIds {
+        fold_kinds: folds::classify_matches(fold_matches, src)?,
+        comment_ids,
+        keyword_ids,
+        string_ids,
+        type_ids,
+    })
+}
+
 pub(crate) fn comment_positions<F: ParsedFile>(parsed: &F, src: &str) -> Vec<MatchedPos> {
     let arena = Arena::new();
     let ignore_comments = false;
@@ -1522,7 +1553,7 @@ fn atom_from_cursor<'a, 't, C: SyntaxCursor<'t>>(
     ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native-grammars"))]
 mod tests {
     use strum::IntoEnumIterator as _;
 
