@@ -1560,6 +1560,16 @@ body
 .review-workbench .monaco-editor :is(.review-ask-lines, .review-ask-code) {
   background: var(--accent-wash);
 }
+/* Lens / linked-code highlight: continuous whole-line warm yellow wash + gapless 3px left bar. */
+.review-workbench .monaco-editor .review-lens-highlight-line {
+  background-color: color-mix(in srgb, var(--review-warning) 12%, transparent);
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--review-warning) 70%, transparent);
+}
+.monaco-workbench.vs .monaco-editor .review-lens-highlight-line,
+.monaco-workbench.hc-light .monaco-editor .review-lens-highlight-line {
+  background-color: color-mix(in srgb, var(--review-warning) 16%, transparent);
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--review-warning) 75%, transparent);
+}
 .review-workbench .monaco-editor .review-ask-pin {
   opacity: var(--review-pin-lane-opacity, 1);
   pointer-events: var(--review-pin-lane-pointer-events, auto);
