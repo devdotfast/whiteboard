@@ -15,7 +15,7 @@ fn main() {
     let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
     println!("cargo:rerun-if-changed={}", root.join("plugins").display());
     let mut files = String::from("const FILES: &[(&str, &str)] = &[\n");
-    let mut components = String::from("const COMPONENTS: &[(&str, &[u8])] = &[\n");
+    let mut components = String::from("#[cfg(not(target_arch = \"wasm32\"))]\nconst COMPONENTS: &[(&str, &[u8])] = &[\n");
     embed_queries(&root.join("src/parse/queries"), "core/queries", &mut files);
     embed_queries(
         &root.join("plugins/shape/shared/queries"),
@@ -58,7 +58,7 @@ fn main() {
         println!("cargo:rerun-if-changed={}", classifier.join(file).display());
     }
     files.push_str(&format!(
-        "const CLASSIFIER_MANIFEST: &str = include_str!({:?});\nconst CLASSIFIER_COMPONENT: &[u8] = include_bytes!({:?});\n",
+        "const CLASSIFIER_MANIFEST: &str = include_str!({:?});\n#[cfg(not(target_arch = \"wasm32\"))]\nconst CLASSIFIER_COMPONENT: &[u8] = include_bytes!({:?});\n",
         classifier.join("plugin.toml"),
         classifier.join("plugin.wasm"),
     ));

@@ -29,7 +29,7 @@ include = [
 ]
 
 [dependencies]
-diffr-grammars = { path = "../diffr-grammars", version = "0.1.24" }
+diffr-grammars = { path = "../diffr-grammars", version = "0.1.24", optional = true }
 regex = "1.10.4"
 typed-arena = "2.0.2"
 rustc-hash = "2.0.0"
@@ -50,73 +50,73 @@ serde_json = "1.0"
 anyhow = "1.0"
 line-numbers = "0.3.0"
 smallvec = "1.13.2"
-streaming-iterator = "0.1.9"
+streaming-iterator = { version = "0.1.9", optional = true }
 
 # tree-sitter itself.
 #
 # Note that tree-sitter 0.26.11 is currently not compatible with
 # tree-sitter-solidity: https://github.com/JoranHonig/tree-sitter-solidity/pull/80
-tree-sitter = "0.26.10"
+tree-sitter = { version = "0.26.10", optional = true }
 
 # tree-sitter parsers that are available on crates.io.
-tree-sitter-ada = "0.1.0"
-tree-sitter-asm = "0.24.0"
-tree-sitter-bash = "0.25.1"
-tree-sitter-c = "0.24"
-tree-sitter-c-sharp = "0.23.1"
-tree-sitter-clojure-orchard = "0.2.5"
-tree-sitter-cmake = "0.7.1"
-tree-sitter-containerfile = "0.8.0"
-tree-sitter-commonlisp = "0.4.1"
-tree-sitter-cpp = "0.23.4"
-tree-sitter-css = "0.25.0"
-tree-sitter-dart-orchard = "0.5.0"
-tree-sitter-devicetree = "0.14.1"
-tree-sitter-elisp = "1.7.0"
-tree-sitter-elixir = "0.3.4"
-tree-sitter-elm = "5.8.0"
-tree-sitter-erlang = "0.20.0"
-tree-sitter-fish = "3.6.0"
-tree-sitter-fortran = "0.6.0"
-tree-sitter-fsharp = "0.3.0"
-tree-sitter-gleam = "1.0.0"
-tree-sitter-go = "0.25.0"
-tree-sitter-haskell = "0.23.1"
-tree-sitter-hcl = "1.1.0"
-tree-sitter-html = "0.23.2"
-tree-sitter-java-orchard = "0.5.9"
-tree-sitter-javascript = "0.25.0"
-tree-sitter-json = "0.24.8"
-tree-sitter-julia = "0.23.1"
-tree-sitter-lua = "0.5"
-tree-sitter-make = "1.1.1"
-tree-sitter-newick = "1.1.0"
-tree-sitter-nix = "0.3.0"
-tree-sitter-objc = "3.0.2"
-tree-sitter-ocaml = "0.25.0"
-tree-sitter-pascal = "0.10.0"
-tree-sitter-php = "0.24.0"
-tree-sitter-proto = "0.4.0"
-tree-sitter-python = "0.25.0"
-tree-sitter-qmljs = "0.3.0"
-tree-sitter-r = "1.2.0"
-tree-sitter-racket = "0.24.7"
-tree-sitter-ruby = "0.23.1"
-tree-sitter-rust-orchard = "0.16.6"
-tree-sitter-scala = "0.26.2"
-tree-sitter-scheme = "0.24.7"
-tree-sitter-sequel = "0.3.11"
-tree-sitter-sfapex = "2.4.0"
-tree-sitter-solidity = "1.2.13"
-tree-sitter-swift = "0.7.1"
-tree-sitter-toml-ng = "0.7.0"
-tree-sitter-typescript = "0.23.2"
-tree-sitter-verilog = "1.0.3"
-tree-sitter-vhdl = "1.4.0"
-tree-sitter-xml = "0.7.0"
-tree-sitter-yaml = "0.7.0"
-tree-sitter-zig = "1.1.2"
-ts-parser-perl = "1.2.0"
+tree-sitter-ada = { version = "0.1.0", optional = true }
+tree-sitter-asm = { version = "0.24.0", optional = true }
+tree-sitter-bash = { version = "0.25.1", optional = true }
+tree-sitter-c = { version = "0.24", optional = true }
+tree-sitter-c-sharp = { version = "0.23.1", optional = true }
+tree-sitter-clojure-orchard = { version = "0.2.5", optional = true }
+tree-sitter-cmake = { version = "0.7.1", optional = true }
+tree-sitter-containerfile = { version = "0.8.0", optional = true }
+tree-sitter-commonlisp = { version = "0.4.1", optional = true }
+tree-sitter-cpp = { version = "0.23.4", optional = true }
+tree-sitter-css = { version = "0.25.0", optional = true }
+tree-sitter-dart-orchard = { version = "0.5.0", optional = true }
+tree-sitter-devicetree = { version = "0.14.1", optional = true }
+tree-sitter-elisp = { version = "1.7.0", optional = true }
+tree-sitter-elixir = { version = "0.3.4", optional = true }
+tree-sitter-elm = { version = "5.8.0", optional = true }
+tree-sitter-erlang = { version = "0.20.0", optional = true }
+tree-sitter-fish = { version = "3.6.0", optional = true }
+tree-sitter-fortran = { version = "0.6.0", optional = true }
+tree-sitter-fsharp = { version = "0.3.0", optional = true }
+tree-sitter-gleam = { version = "1.0.0", optional = true }
+tree-sitter-go = { version = "0.25.0", optional = true }
+tree-sitter-haskell = { version = "0.23.1", optional = true }
+tree-sitter-hcl = { version = "1.1.0", optional = true }
+tree-sitter-html = { version = "0.23.2", optional = true }
+tree-sitter-java-orchard = { version = "0.5.9", optional = true }
+tree-sitter-javascript = { version = "0.25.0", optional = true }
+tree-sitter-json = { version = "0.24.8", optional = true }
+tree-sitter-julia = { version = "0.23.1", optional = true }
+tree-sitter-lua = { version = "0.5", optional = true }
+tree-sitter-make = { version = "1.1.1", optional = true }
+tree-sitter-newick = { version = "1.1.0", optional = true }
+tree-sitter-nix = { version = "0.3.0", optional = true }
+tree-sitter-objc = { version = "3.0.2", optional = true }
+tree-sitter-ocaml = { version = "0.25.0", optional = true }
+tree-sitter-pascal = { version = "0.10.0", optional = true }
+tree-sitter-php = { version = "0.24.0", optional = true }
+tree-sitter-proto = { version = "0.4.0", optional = true }
+tree-sitter-python = { version = "0.25.0", optional = true }
+tree-sitter-qmljs = { version = "0.3.0", optional = true }
+tree-sitter-r = { version = "1.2.0", optional = true }
+tree-sitter-racket = { version = "0.24.7", optional = true }
+tree-sitter-ruby = { version = "0.23.1", optional = true }
+tree-sitter-rust-orchard = { version = "0.16.6", optional = true }
+tree-sitter-scala = { version = "0.26.2", optional = true }
+tree-sitter-scheme = { version = "0.24.7", optional = true }
+tree-sitter-sequel = { version = "0.3.11", optional = true }
+tree-sitter-sfapex = { version = "2.4.0", optional = true }
+tree-sitter-solidity = { version = "1.2.13", optional = true }
+tree-sitter-swift = { version = "0.7.1", optional = true }
+tree-sitter-toml-ng = { version = "0.7.0", optional = true }
+tree-sitter-typescript = { version = "0.23.2", optional = true }
+tree-sitter-verilog = { version = "1.0.3", optional = true }
+tree-sitter-vhdl = { version = "1.4.0", optional = true }
+tree-sitter-xml = { version = "0.7.0", optional = true }
+tree-sitter-yaml = { version = "0.7.0", optional = true }
+tree-sitter-zig = { version = "1.1.2", optional = true }
+ts-parser-perl = { version = "1.2.0", optional = true }
 toml = { version = "0.8", default-features = false, features = ["display", "parse"] }
 serde_path_to_error = "0.1.20"
 schemars = { version = "1.2.2", features = ["preserve_order"] }
@@ -135,5 +135,69 @@ tempfile = "3.27.0"
 toml = "0.8"
 
 [features]
+default = ["native-grammars"]
+native-grammars = [
+    "dep:diffr-grammars",
+    "dep:streaming-iterator",
+    "dep:tree-sitter",
+    "dep:tree-sitter-ada",
+    "dep:tree-sitter-asm",
+    "dep:tree-sitter-bash",
+    "dep:tree-sitter-c",
+    "dep:tree-sitter-c-sharp",
+    "dep:tree-sitter-clojure-orchard",
+    "dep:tree-sitter-cmake",
+    "dep:tree-sitter-containerfile",
+    "dep:tree-sitter-commonlisp",
+    "dep:tree-sitter-cpp",
+    "dep:tree-sitter-css",
+    "dep:tree-sitter-dart-orchard",
+    "dep:tree-sitter-devicetree",
+    "dep:tree-sitter-elisp",
+    "dep:tree-sitter-elixir",
+    "dep:tree-sitter-elm",
+    "dep:tree-sitter-erlang",
+    "dep:tree-sitter-fish",
+    "dep:tree-sitter-fortran",
+    "dep:tree-sitter-fsharp",
+    "dep:tree-sitter-gleam",
+    "dep:tree-sitter-go",
+    "dep:tree-sitter-haskell",
+    "dep:tree-sitter-hcl",
+    "dep:tree-sitter-html",
+    "dep:tree-sitter-java-orchard",
+    "dep:tree-sitter-javascript",
+    "dep:tree-sitter-json",
+    "dep:tree-sitter-julia",
+    "dep:tree-sitter-lua",
+    "dep:tree-sitter-make",
+    "dep:tree-sitter-newick",
+    "dep:tree-sitter-nix",
+    "dep:tree-sitter-objc",
+    "dep:tree-sitter-ocaml",
+    "dep:tree-sitter-pascal",
+    "dep:tree-sitter-php",
+    "dep:tree-sitter-proto",
+    "dep:tree-sitter-python",
+    "dep:tree-sitter-qmljs",
+    "dep:tree-sitter-r",
+    "dep:tree-sitter-racket",
+    "dep:tree-sitter-ruby",
+    "dep:tree-sitter-rust-orchard",
+    "dep:tree-sitter-scala",
+    "dep:tree-sitter-scheme",
+    "dep:tree-sitter-sequel",
+    "dep:tree-sitter-sfapex",
+    "dep:tree-sitter-solidity",
+    "dep:tree-sitter-swift",
+    "dep:tree-sitter-toml-ng",
+    "dep:tree-sitter-typescript",
+    "dep:tree-sitter-verilog",
+    "dep:tree-sitter-vhdl",
+    "dep:tree-sitter-xml",
+    "dep:tree-sitter-yaml",
+    "dep:tree-sitter-zig",
+    "dep:ts-parser-perl",
+]
 # Constructors and helpers the diffr package's tests build on.
 test-support = []

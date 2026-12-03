@@ -327,6 +327,8 @@ export type StructuralNode =
       /** The partner leaf's `id` on the other side; absent when added or deleted. */
       pair?: number;
       changed?: StructuralSpan[];
+      /** Highlighted spans (e.g. lens, code peek, or search hit), separate from `changed`. */
+      highlighted?: StructuralSpan[];
     }
   | {
       kind: "fold";
@@ -344,6 +346,7 @@ export const StructuralNodeSchema: z.ZodType<StructuralNode> = z.lazy(() =>
       alignment_id: structuralU32,
       pair: structuralU32.optional(),
       changed: z.array(StructuralSpanSchema).optional(),
+      highlighted: z.array(StructuralSpanSchema).optional(),
     }),
     z.object({
       kind: z.literal("fold"),

@@ -16,6 +16,7 @@ enum Item<'a> {
         line: u32,
         text: &'a str,
         changed: bool,
+        highlighted: bool,
     },
     Fold {
         id: u32,
@@ -70,6 +71,7 @@ fn visible(source: &Source) -> anyhow::Result<Vec<Item<'_>>> {
                 Node::Leaf {
                     alignment_id,
                     changed,
+                    highlighted,
                     ..
                 } if !hidden && !collapsed => {
                     for line in first..end {
@@ -80,6 +82,7 @@ fn visible(source: &Source) -> anyhow::Result<Vec<Item<'_>>> {
                             line,
                             text: text.strip_suffix('\r').unwrap_or(text),
                             changed: changed.iter().any(|span| span.line == line),
+                            highlighted: highlighted.iter().any(|span| span.line == line),
                         });
                     }
                 }
@@ -179,17 +182,20 @@ fn render(file: &Pairing<FileRef>, diff: &Diff) -> anyhow::Result<String> {
                         line: ll,
                         text: lt,
                         changed: false,
+                        highlighted: lh,
                         ..
                     }),
                     Some(Item::Row {
                         line: rl,
                         text: rt,
                         changed: false,
+                        highlighted: rh,
                         ..
                     }),
                 ) if lt == rt => {
+                    let marker = if *lh || *rh { "*" } else { " " };
                     output.push(
-                        format!("{:>5} {:>5}   {rt}", ll + 1, rl + 1)
+                        format!("{:>5} {:>5} {marker} {rt}", ll + 1, rl + 1)
                             .trim_end()
                             .to_owned(),
                     );

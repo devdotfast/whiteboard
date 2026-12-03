@@ -14,10 +14,17 @@ use std::sync::OnceLock;
 include!(concat!(env!("OUT_DIR"), "/bundled_assets.rs"));
 
 pub fn component(name: &str) -> Option<&'static [u8]> {
-    COMPONENTS
-        .iter()
-        .find(|(own, _)| *own == name)
-        .map(|(_, bytes)| *bytes)
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        COMPONENTS
+            .iter()
+            .find(|(own, _)| *own == name)
+            .map(|(_, bytes)| *bytes)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        manifest(name).map(|_| &[][..])
+    }
 }
 
 /// An embedded file by its normalized resource path.
@@ -57,7 +64,14 @@ pub(crate) fn classifier_manifest() -> &'static Manifest {
 
 /// The bundled classifier's component.
 pub(crate) fn classifier_component() -> &'static [u8] {
-    CLASSIFIER_COMPONENT
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        CLASSIFIER_COMPONENT
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        &[]
+    }
 }
 
 #[cfg(test)]

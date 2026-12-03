@@ -63,6 +63,7 @@ tikv-jemallocator = "0.7"
 [dev-dependencies]
 criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
 diffr-core = { path = "crates/diffr-core", features = ["test-support"] }
+diffr-web = { path = "crates/diffr-web" }
 assert_cmd = "2.0.17"
 predicates = "3.1.3"
 
@@ -73,12 +74,21 @@ tokio = { version = "1", features = ["macros", "net", "process"] }
 version_check = "0.9.4"
 
 [workspace]
-members = ["xtask", "crates/diffr-core", "crates/diffr-grammars", "crates/diffr-plugin-sdk"]
-default-members = [".", "crates/diffr-core", "crates/diffr-grammars", "crates/diffr-plugin-sdk"]
+members = ["xtask", "crates/diffr-core", "crates/diffr-grammars", "crates/diffr-plugin-sdk", "crates/diffr-web"]
+default-members = [".", "crates/diffr-core", "crates/diffr-grammars", "crates/diffr-plugin-sdk", "crates/diffr-web"]
 exclude = ["plugins", "tests/fixtures/concurrent-guest"]
 
 [profile.release]
 lto = "thin"
+
+# Size-optimized profile for diffr-web WASM (browser + Cloudflare Worker).
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
 
 # Grammar generation parses and compresses large C tables at build time.
 [profile.dev.build-override]

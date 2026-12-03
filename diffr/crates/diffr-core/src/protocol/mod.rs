@@ -343,6 +343,11 @@ pub enum Node {
         pair: Option<u32>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         changed: Vec<Span>,
+        /// Byte ranges highlighted for display (e.g. a lens, code peek, or
+        /// search hit). Kept separate from `changed` so the renderer can style
+        /// highlights independently of diff additions/deletions.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        highlighted: Vec<Span>,
     },
     /// A foldable region. Its range is the hull of its children.
     Fold {
@@ -461,6 +466,7 @@ mod tests {
                 alignment_id: index,
                 pair: None,
                 changed,
+                highlighted: vec![],
             },
         }
     }

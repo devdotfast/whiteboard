@@ -23,13 +23,18 @@ pub(crate) mod query;
 pub mod store;
 use crate::hash::DftHashMap;
 use crate::options::DiffOptions;
-use crate::parse::{guess_language::Language, tree_sitter_parser};
+#[cfg(feature = "native-grammars")]
+use crate::parse::tree_sitter_parser;
+use crate::parse::guess_language::Language;
 use crate::plugin::config::PluginsConfig;
 use crate::plugin::queries::{self, Queries};
-use query::{AnnotationQuery, QuerySource};
+#[cfg(feature = "native-grammars")]
+use query::AnnotationQuery;
+pub use query::QuerySource;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+#[cfg(feature = "native-grammars")]
 use std::sync::{Arc, OnceLock};
 use strum::IntoEnumIterator;
 
@@ -139,12 +144,15 @@ impl std::error::Error for ConfigError {}
 
 pub struct Params {
     /// Each language's parser and queries, compiled the first time it is used.
+    #[cfg(feature = "native-grammars")]
     languages: DftHashMap<Language, OnceLock<Result<Arc<LanguageParams>, ConfigError>>>,
     sources: DftHashMap<Language, Vec<QuerySource>>,
+    #[cfg_attr(not(feature = "native-grammars"), allow(dead_code))]
     order: Vec<String>,
     pub diff: DiffConfig,
 }
 
+#[cfg(feature = "native-grammars")]
 pub struct LanguageParams {
     pub parser: &'static tree_sitter_parser::TreeSitterConfig,
     /// The fold and context queries of every enabled plugin, concatenated.
@@ -160,6 +168,7 @@ pub struct LanguageParams {
     >,
 }
 
+#[cfg(feature = "native-grammars")]
 impl LanguageParams {
     pub(crate) fn sub_languages(
         &self,
@@ -287,6 +296,7 @@ impl Config {
             sources.insert(language, assembled);
         }
         Ok(Params {
+            #[cfg(feature = "native-grammars")]
             languages: Language::iter()
                 .map(|language| (language, OnceLock::new()))
                 .collect(),
@@ -299,6 +309,7 @@ impl Config {
 
 /// Every tag names a bundled or configured plugin. Shared queries may tag
 /// bundled consumers that this configuration has omitted or disabled.
+#[cfg(feature = "native-grammars")]
 fn check_tags(query: &AnnotationQuery, order: &[String]) -> Result<(), ConfigError> {
     for pattern in &query.patterns {
         for tag in &pattern.tags {
@@ -319,8 +330,16 @@ fn check_tags(query: &AnnotationQuery, order: &[String]) -> Result<(), ConfigErr
 }
 
 impl Params {
+    /// The assembled fold/context `.scm` query sources for `language`.
+    /// Available even without `native-grammars` so `diffr-web` can hand them
+    /// to `web-tree-sitter`.
+    pub fn language_query_sources(&self, language: Language) -> &[QuerySource] {
+        self.sources.get(&language).map_or(&[][..], Vec::as_slice)
+    }
+
     /// A language's parser and queries. Its queries compile the first time
     /// it is asked for; an error is the error of every file in it.
+    #[cfg(feature = "native-grammars")]
     pub fn language(&self, language: Language) -> Result<&Arc<LanguageParams>, ConfigError> {
         let config = self.languages[&language]
             .get_or_init(|| {

@@ -46,6 +46,7 @@ pub enum Kind {
     Leaf {
         alignment_id: u32,
         changed: Vec<Span>,
+        highlighted: Vec<Span>,
     },
     Fold,
 }
@@ -400,6 +401,17 @@ impl Cursor {
         Ok(changes)
     }
 
+    /// Whether this region contains highlighted spans on its own side.
+    pub fn has_highlights(&self, id: u32) -> Result<bool, MoveError> {
+        let mut highlights = false;
+        walk(std::slice::from_ref(self.region(id)?), &mut |region| {
+            if let Node::Leaf { highlighted, .. } = &region.node {
+                highlights |= !highlighted.is_empty();
+            }
+        });
+        Ok(highlights)
+    }
+
     /// Opposite-side leaf with the same alignment; folds and unmatched leaves return None.
     pub fn paired_leaf(&self, id: u32) -> Result<Option<u32>, MoveError> {
         Ok(match self.region(id)?.node {
@@ -713,10 +725,12 @@ fn view(region: &Region, parent: Option<u32>, side: Side, children: Vec<u32>) ->
             Node::Leaf {
                 alignment_id,
                 changed,
+                highlighted,
                 ..
             } => Kind::Leaf {
                 alignment_id: *alignment_id,
                 changed: changed.clone(),
+                highlighted: highlighted.clone(),
             },
             Node::Fold { .. } => Kind::Fold,
         },
@@ -838,6 +852,7 @@ fn split(
 ) -> [Region; 2] {
     let Node::Leaf {
         changed,
+        highlighted,
         pair: head_pair,
         ..
     } = &leaf.node
@@ -860,6 +875,11 @@ fn split(
                 alignment_id,
                 pair,
                 changed: changed
+                    .iter()
+                    .copied()
+                    .filter(|span| lines.contains(&span.line))
+                    .collect(),
+                highlighted: highlighted
                     .iter()
                     .copied()
                     .filter(|span| lines.contains(&span.line))

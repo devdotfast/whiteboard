@@ -315,6 +315,7 @@ export function structuralContextGaps(
 	isCollapsed: (foldStateId: number) => boolean,
 	state: (foldStateId: number) => boolean | undefined = (id) => (isCollapsed(id) ? true : undefined),
 	includeNested = false,
+	allowInline = true,
 ): StructuralGap[] {
 	const rows = structuralRows(diff);
 	const rowOfLeft = new Map<number, number>(), rowOfRight = new Map<number, number>();
@@ -352,7 +353,8 @@ export function structuralContextGaps(
 		if (partner) {
 			usedRhs.add(partner.region);
 			// Both sides fold into their header lines, or both keep a band.
-			const leftInline = structuralInlineFold(left, lhsLines), rightInline = structuralInlineFold(partner.region, rhsLines);
+			const leftInline = allowInline ? structuralInlineFold(left, lhsLines) : undefined;
+			const rightInline = allowInline ? structuralInlineFold(partner.region, rhsLines) : undefined;
 			const inline = leftInline && rightInline;
 			const hidden = inline ? leftInline : regionLines(left);
 			const right = inline ? rightInline : regionLines(partner.region);
@@ -381,7 +383,7 @@ export function structuralContextGaps(
 	}
 	for (const { region: right, collapsed } of rhs) {
 		if (usedRhs.has(right)) continue;
-		const inline = structuralInlineFold(right, rhsLines);
+		const inline = allowInline ? structuralInlineFold(right, rhsLines) : undefined;
 		const hidden = inline ?? regionLines(right);
 		const opposite = oppositeSpan(1, hidden);
 		gaps.push({

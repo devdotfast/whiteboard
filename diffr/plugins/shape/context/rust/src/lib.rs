@@ -156,7 +156,7 @@ impl Context {
             false => None,
         };
         let open_clause = match branches {
-            Some(branches) => changed(cursor, branches.id)?,
+            Some(branches) => showable(cursor, branches.id)?,
             None => false,
         };
         if open_clause {
@@ -167,7 +167,7 @@ impl Context {
             near.extend(self.near(cursor, region)?);
         }
         for leaf in near {
-            if changed(cursor, leaf)? {
+            if showable(cursor, leaf)? {
                 return Ok(false);
             }
         }
@@ -216,7 +216,7 @@ impl Context {
                 kept.extend(near(leaf.range.start.line..leaf.range.end.line));
                 continue;
             }
-            for span in spans.changed {
+            for span in spans.changed.into_iter().chain(spans.highlighted) {
                 kept.extend(near(span.line..span.line + 1));
             }
         }
@@ -243,12 +243,12 @@ fn item(cursor: &Cursor, id: u32) -> Result<bool, String> {
     let Some(parent) = data.parent else {
         return Ok(false);
     };
-    if keep_region(cursor, id)? || changed(cursor, id)? {
+    if keep_region(cursor, id)? || showable(cursor, id)? {
         return Ok(false);
     }
     if tagged(&data, "context:body")
         && tagged(&cursor.get(parent)?.data, "context:scope")
-        && changed(cursor, parent)?
+        && showable(cursor, parent)?
     {
         return Ok(false);
     }
@@ -270,7 +270,7 @@ fn keep_region(cursor: &Cursor, id: u32) -> Result<bool, String> {
     let Some(scope) = nearest(cursor, id, "context:scope")? else {
         return Ok(false);
     };
-    if !changed(cursor, scope.id)? {
+    if !showable(cursor, scope.id)? {
         return Ok(false);
     }
     if tagged(&data, "context:relevant") {
@@ -282,16 +282,26 @@ fn keep_region(cursor: &Cursor, id: u32) -> Result<bool, String> {
     }
 }
 
-/// The lines that frame a change: the first and last line of each changed
-/// scope around a region, and the line before and after each clause body
-/// of each changed branch statement around it.
+/// The lines that frame a change or highlight: the first and last line of each
+/// showable scope around a region, the line before and after each clause body
+/// of each showable branch statement around it, and the line before and after
+/// each showable body of each showable `context:delimiters` region around it:
+/// the lines a bracketed argument's `{` and `}` sit on.
 fn edges(cursor: &Cursor, id: u32) -> Result<Vec<u32>, String> {
     let mut edges = Vec::new();
     for ancestor in cursor.ancestors(id)? {
         let scope = tagged(&ancestor, "context:scope");
         let branches = tagged(&ancestor, "context:branches");
-        if !(scope || branches) || !changed(cursor, ancestor.id)? {
+        let delimiters = tagged(&ancestor, "context:delimiters");
+        if !(scope || branches || delimiters) || !showable(cursor, ancestor.id)? {
             continue;
+        }
+        if delimiters {
+            for body in bodies(cursor, ancestor.id)? {
+                if showable(cursor, body.id)? {
+                    edges.extend([body.range.start.line.saturating_sub(1), body.range.end.line]);
+                }
+            }
         }
         if scope {
             edges.push(ancestor.range.start.line);
@@ -376,11 +386,11 @@ fn nearest(cursor: &Cursor, id: u32, tag: &str) -> Result<Option<Region>, String
     Ok(ancestors.into_iter().find(|ancestor| tagged(ancestor, tag)))
 }
 
-/// Changed bytes or unpaired leaves anywhere in this region's fold state,
-/// on either side.
-fn changed(cursor: &Cursor, id: u32) -> Result<bool, String> {
+/// Changed bytes, unpaired leaves, or highlighted spans anywhere in this
+/// region's fold state, on either side.
+fn showable(cursor: &Cursor, id: u32) -> Result<bool, String> {
     for region in cursor.linked_regions(id)? {
-        if cursor.has_changes(region)? {
+        if cursor.has_changes(region)? || cursor.has_highlights(region)? {
             return Ok(true);
         }
     }
