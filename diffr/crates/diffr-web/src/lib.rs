@@ -418,7 +418,13 @@ impl Differ {
                 parse_unchanged: highlights.is_some(),
                 ..self.options.clone()
             };
-            DiffResult::from_sources_with_options(path, before, after, &self.params, &options)?
+            DiffResult::from_sources_with_options(
+                path,
+                before,
+                after,
+                &diffr_core::parse::native::NativeParser(&self.params),
+                &options,
+            )?
         };
         let diff = project::diff(
             &result,

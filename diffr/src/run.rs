@@ -296,7 +296,7 @@ fn project(file: &git::File, shared: &Shared) -> anyhow::Result<Diff> {
             change.path(),
             before,
             after,
-            &shared.params,
+            &diffr_core::parse::native::NativeParser(&shared.params),
             &options,
         )?
     };

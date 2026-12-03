@@ -146,7 +146,7 @@ fn run_debug(mode: Mode, params: &Params) {
             let language = guess(path, &src, &language_overrides);
             match language {
                 Some(lang) => {
-                    let ts_lang = tsp::from_language(lang);
+                    let ts_lang = diffr_core::parse::native::from_language(lang);
                     let tree = tsp::to_tree(&src, ts_lang);
                     tsp::print_tree(&src, &tree);
                 }
@@ -262,8 +262,9 @@ mod tests {
     #[test]
     fn test_diff_identical_content() {
         let s = "foo";
+        let params = Params::default();
         let res = diff_file_content(
-            &Params::default(),
+            &diffr_core::parse::native::NativeParser(&params),
             "foo.el",
             s,
             s,
