@@ -81,6 +81,15 @@ exclude = ["plugins", "tests/fixtures/concurrent-guest"]
 [profile.release]
 lto = "thin"
 
+# Size-optimized profile for diffr-web WASM (browser + Cloudflare Worker).
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
 # Grammar generation parses and compresses large C tables at build time.
 [profile.dev.build-override]
 opt-level = 2
