@@ -31,6 +31,7 @@ fn removed(id: u32, alignment: u32, start: u32, end: u32) -> Region {
                     end_column: 4,
                 })
                 .collect(),
+            highlighted: vec![],
         },
     }
 }
