@@ -55,7 +55,7 @@ pub mod present;
 pub mod protocol;
 pub mod summary;
 pub mod tags;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "native-grammars"))]
 mod wasm_libc;
 mod words;
 

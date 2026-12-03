@@ -3,9 +3,12 @@
 //! A query is compiled from one or more named sources, concatenated in
 //! order. Every pattern remembers which source it came from, so errors and
 //! conflicts can name the file that wrote it.
+#[cfg(feature = "native-grammars")]
 use super::ConfigError;
+#[cfg(feature = "native-grammars")]
 use tree_sitter::{CaptureQuantifier, Query};
 
+#[cfg(feature = "native-grammars")]
 pub(crate) struct AnnotationQuery {
     pub(crate) query: Query,
     pub(crate) patterns: Vec<Pattern>,
@@ -13,6 +16,7 @@ pub(crate) struct AnnotationQuery {
     pub(crate) sources: Vec<String>,
 }
 
+#[cfg(feature = "native-grammars")]
 pub(crate) struct Pattern {
     pub(crate) tags: Vec<String>,
     /// Index into `AnnotationQuery::sources`.
@@ -21,11 +25,13 @@ pub(crate) struct Pattern {
 
 /// One piece of query text and the name errors call it by: a query file's
 /// path, or a configuration key.
-pub(crate) struct QuerySource {
-    pub(crate) name: String,
-    pub(crate) text: String,
+#[derive(Debug, Clone)]
+pub struct QuerySource {
+    pub name: String,
+    pub text: String,
 }
 
+#[cfg(feature = "native-grammars")]
 impl AnnotationQuery {
     pub(crate) fn compile(
         grammar: &tree_sitter::Language,

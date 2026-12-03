@@ -6,7 +6,12 @@
 //! fold is owned by the innermost node that produced it, the one whose
 //! extent really is that region, and carries that node's `syntax_id` and its
 //! pairing, so alignment follows the node the matcher paired.
+#[cfg(feature = "native-grammars")]
 use super::query::node_range;
+#[cfg(feature = "native-grammars")]
+use super::tree::FoldCapture;
+use super::tree::FoldMatchInput;
+#[cfg(feature = "native-grammars")]
 use crate::config::query::AnnotationQuery;
 use crate::diff::changes::{ChangeKind, ChangeMap};
 use crate::hash::DftHashMap;
@@ -14,7 +19,9 @@ use crate::lines::{SourcePosition, SourceRange};
 use crate::parse::syntax::{FoldMetadata, Syntax, SyntaxId};
 use hashbrown::hash_map::Entry;
 use std::collections::BTreeSet;
+#[cfg(feature = "native-grammars")]
 use streaming_iterator::StreamingIterator as _;
+#[cfg(feature = "native-grammars")]
 use tree_sitter::{QueryCursor, Tree};
 
 #[derive(Debug)]
@@ -70,37 +77,85 @@ pub struct Conflict {
 /// Captures of the same node merge their tags when their ranges agree; when
 /// they disagree the result is a [`Conflict`]. Captures of different nodes
 /// over the same lines merge (see [`merge_by_lines`]).
+#[cfg(feature = "native-grammars")]
 pub(crate) fn classify(
     tree: &Tree,
     src: &str,
     compiled: Option<&AnnotationQuery>,
 ) -> Result<DftHashMap<usize, FoldMetadata>, Conflict> {
-    // Per node: its fold, the query source that made it, and its depth.
-    let mut kinds: DftHashMap<usize, (FoldMetadata, usize, usize)> = DftHashMap::default();
     let Some(compiled) = compiled else {
         return Ok(DftHashMap::default());
     };
+    let inputs = collect_native_matches(tree, src, compiled);
+    classify_matches(&inputs, src)
+}
+
+#[cfg(feature = "native-grammars")]
+pub(crate) fn collect_native_matches(
+    tree: &Tree,
+    src: &str,
+    compiled: &AnnotationQuery,
+) -> Vec<FoldMatchInput> {
     let query = &compiled.query;
+    let capture_names = query.capture_names();
     let mut cursor = QueryCursor::new();
-    let mut relations = Vec::new();
     let mut matches = cursor.matches(query, tree.root_node(), src.as_bytes());
+    let mut out = Vec::new();
     while let Some(matched) = matches.next() {
         let pattern = &compiled.patterns[matched.pattern_index];
+        let captures = matched
+            .captures
+            .iter()
+            .map(|capture| {
+                let node = capture.node;
+                let range = node_range(node);
+                FoldCapture {
+                    name: capture_names[capture.index as usize].to_owned(),
+                    node_id: node.id(),
+                    kind: node.kind().to_owned(),
+                    start_byte: node.start_byte(),
+                    end_byte: node.end_byte(),
+                    start_row: range.start.line.0,
+                    start_col: range.start.byte_column,
+                    end_row: range.end.line.0,
+                    end_col: range.end.byte_column,
+                    depth: depth(node),
+                }
+            })
+            .collect();
+        out.push(FoldMatchInput {
+            tags: pattern.tags.clone(),
+            source_name: compiled.sources[pattern.source].clone(),
+            captures,
+        });
+    }
+    out
+}
+
+/// Shared fold classifier used by both native `tree-sitter` and external
+/// (`web-tree-sitter`) parsers.
+pub(crate) fn classify_matches(
+    matches: &[FoldMatchInput],
+    src: &str,
+) -> Result<DftHashMap<usize, FoldMetadata>, Conflict> {
+    // Per node: its fold, the query source name that made it, and its depth.
+    let mut kinds: DftHashMap<usize, (FoldMetadata, String, usize)> = DftHashMap::default();
+    let mut relations = Vec::new();
+    for matched in matches {
         let named = |name: &'static str| {
             matched
                 .captures
                 .iter()
-                .filter(move |capture| query.capture_names()[capture.index as usize] == name)
+                .filter(move |capture| capture.name == name)
         };
         for source in named("related.from") {
             // The target is the hull of every other `@related.*` capture.
             let mut target: Option<SourceRange> = None;
-            for capture in matched.captures {
-                let name = query.capture_names()[capture.index as usize];
-                if !name.starts_with("related.") || name == "related.from" {
+            for capture in &matched.captures {
+                if !capture.name.starts_with("related.") || capture.name == "related.from" {
                     continue;
                 }
-                let range = node_range(capture.node);
+                let range = capture.range();
                 let at = |position: &SourcePosition| (position.line, position.byte_column);
                 target = Some(match target {
                     None => range,
@@ -118,41 +173,41 @@ pub(crate) fn classify(
                     },
                 });
             }
-            relations.extend(target.map(|range| (source.node.id(), range)));
+            relations.extend(target.map(|range| (source.node_id, range)));
         }
         let folds: Vec<_> = named("fold").collect();
-        let Some(first) = folds.iter().min_by_key(|capture| capture.node.start_byte()) else {
+        let Some(first) = folds.iter().min_by_key(|capture| capture.start_byte) else {
             continue;
         };
         let last = folds
             .iter()
-            .max_by_key(|capture| capture.node.end_byte())
+            .max_by_key(|capture| capture.end_byte)
             .expect("a fold capture");
         let region = match (named("fold.open").last(), named("fold.close").last()) {
             (Some(open), Some(close))
-                if open.node.start_byte() >= first.node.start_byte()
-                    && close.node.end_byte() <= last.node.end_byte()
-                    && open.node.end_byte() <= close.node.start_byte() =>
+                if open.start_byte >= first.start_byte
+                    && close.end_byte <= last.end_byte
+                    && open.end_byte <= close.start_byte =>
             {
                 SourceRange {
-                    start: node_range(open.node).end,
-                    end: node_range(close.node).start,
+                    start: open.range().end,
+                    end: close.range().start,
                 }
             }
             // No closing delimiter: the fold runs to the end of its node,
             // from an opening token that may precede the node, such as the
             // `:` ahead of a Python block.
             (Some(open), None)
-                if folds.len() == 1 && open.node.end_byte() <= first.node.end_byte() =>
+                if folds.len() == 1 && open.end_byte <= first.end_byte =>
             {
                 SourceRange {
-                    start: node_range(open.node).end,
-                    end: node_range(first.node).end,
+                    start: open.range().end,
+                    end: first.range().end,
                 }
             }
             (None, None) => SourceRange {
-                start: node_range(first.node).start,
-                end: node_range(last.node).end,
+                start: first.range().start,
+                end: last.range().end,
             },
             _ => continue,
         };
@@ -161,12 +216,12 @@ pub(crate) fn classify(
         }
         let syntax = named("fold.open").next_back().map(|_| region);
         let indent = match named("fold.indent").next_back() {
-            Some(indent) => node_range(indent.node).start,
-            None => node_range(first.node).start,
+            Some(indent) => indent.range().start,
+            None => first.range().start,
         };
-        match kinds.entry(first.node.id()) {
+        match kinds.entry(first.node_id) {
             Entry::Vacant(entry) => {
-                let mut tags = pattern.tags.clone();
+                let mut tags = matched.tags.clone();
                 tags.sort();
                 tags.dedup();
                 entry.insert((
@@ -177,26 +232,23 @@ pub(crate) fn classify(
                         indent,
                         syntax,
                     },
-                    pattern.source,
-                    depth(first.node),
+                    matched.source_name.clone(),
+                    first.depth,
                 ));
             }
             Entry::Occupied(mut entry) => {
                 let (metadata, source, _) = entry.get_mut();
                 if metadata.range_override != Some(region) || metadata.indent != indent {
-                    let mut sources = [
-                        compiled.sources[*source].clone(),
-                        compiled.sources[pattern.source].clone(),
-                    ];
+                    let mut sources = [source.clone(), matched.source_name.clone()];
                     sources.sort();
                     let [first_source, second_source] = sources;
                     return Err(Conflict {
-                        line: first.node.start_position().row,
-                        kind: first.node.kind().to_owned(),
+                        line: first.start_row as usize,
+                        kind: first.kind.clone(),
                         sources: (first_source, second_source),
                     });
                 }
-                metadata.tags.extend(pattern.tags.iter().cloned());
+                metadata.tags.extend(matched.tags.iter().cloned());
                 metadata.tags.sort();
                 metadata.tags.dedup();
             }
@@ -219,6 +271,7 @@ pub(crate) fn classify(
     ))
 }
 
+#[cfg(feature = "native-grammars")]
 fn depth(node: tree_sitter::Node<'_>) -> usize {
     let mut depth = 0;
     let mut at = node;
