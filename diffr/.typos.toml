@@ -1,6 +1,8 @@
 [files]
 extend-exclude = [
   "vendored_parsers/", "sample_files/",
+  # Highlight queries copied from upstream grammars, typos and all.
+  "crates/diffr-core/src/parse/highlights/",
   "plugins/classify/rust/src/linguist/",
   "demo_files/",
   # Git index lines carry blob hashes that can spell words.
