@@ -23,7 +23,8 @@ pub(crate) mod query;
 pub mod store;
 use crate::hash::DftHashMap;
 use crate::options::DiffOptions;
-use crate::parse::{guess_language::Language, tree_sitter_parser};
+use crate::parse::guess_language::Language;
+use crate::parse::native;
 use crate::plugin::config::PluginsConfig;
 use crate::plugin::queries::{self, Queries};
 use query::{AnnotationQuery, QuerySource};
@@ -146,27 +147,18 @@ pub struct Params {
 }
 
 pub struct LanguageParams {
-    pub parser: &'static tree_sitter_parser::TreeSitterConfig,
+    pub parser: &'static native::NativeLanguageConfig,
     /// The fold and context queries of every enabled plugin, concatenated.
     pub(crate) query: AnnotationQuery,
     sub_languages: OnceLock<
-        Result<
-            Vec<(
-                &'static tree_sitter_parser::TreeSitterSubLanguage,
-                Arc<LanguageParams>,
-            )>,
-            ConfigError,
-        >,
+        Result<Vec<(&'static native::NativeSubLanguage, Arc<LanguageParams>)>, ConfigError>,
     >,
 }
 
 impl LanguageParams {
     pub(crate) fn sub_languages(
         &self,
-    ) -> &[(
-        &'static tree_sitter_parser::TreeSitterSubLanguage,
-        Arc<LanguageParams>,
-    )] {
+    ) -> &[(&'static native::NativeSubLanguage, Arc<LanguageParams>)] {
         self.sub_languages
             .get()
             .expect("resolved sub-languages")
@@ -324,7 +316,7 @@ impl Params {
     pub fn language(&self, language: Language) -> Result<&Arc<LanguageParams>, ConfigError> {
         let config = self.languages[&language]
             .get_or_init(|| {
-                let parser = tree_sitter_parser::from_language(language);
+                let parser = native::from_language(language);
                 let sources = self.sources.get(&language).map_or(&[][..], Vec::as_slice);
                 let query = AnnotationQuery::compile(&parser.language, sources)?;
                 check_tags(&query, &self.order)?;

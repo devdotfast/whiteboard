@@ -50,7 +50,7 @@ fn project_file(fixture: &Fixture, params: &Params) -> (FileChange, Pairing<Sour
         fixture.path,
         fixture.before,
         fixture.after,
-        params,
+        &diffr_core::parse::native::NativeParser(params),
         &DiffOptions {
             syntax: true,
             ..DiffOptions::default()

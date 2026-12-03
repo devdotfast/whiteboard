@@ -1,12 +1,10 @@
-//! Load and configure parsers written with tree-sitter.
+//! Language syntax metadata and parser-agnostic AST-to-[`Syntax`] conversion.
 
 use super::folds;
-use crate::config::LanguageParams;
+use super::tree::{ParsedFile, SyntaxCursor, SyntaxNode, SyntaxTree};
 use std::sync::{LazyLock, Mutex};
 
 use line_numbers::{LineNumber, LinePositions};
-use streaming_iterator::StreamingIterator as _;
-use tree_sitter as ts;
 use typed_arena::Arena;
 
 use super::syntax::{self, FoldMetadata, MatchedPos, StringKind};
@@ -15,28 +13,23 @@ use crate::hash::{DftHashMap, DftHashSet};
 use crate::options::DiffOptions;
 use crate::parse::guess_language as guess;
 use crate::parse::syntax::{AtomKind, Syntax};
-use crate::summary::Highlight;
+
+pub use super::native::{parse, print_tree, to_tree};
 
 /// A language may contain certain nodes that are in other languages
 /// and should be parsed as such (e.g. HTML `<script>` nodes
-/// containing JavaScript). This struct describes how to identify such
-/// nodes, and what languages we should parse them as.
-///
-/// Note that we don't support sub-languages more than one layer deep.
-pub(crate) struct TreeSitterSubLanguage {
+/// containing JavaScript).
+pub struct TreeSitterSubLanguage {
     /// How to identify a node. The query must contain exactly one
     /// capture group (the name is arbitrary).
-    query: ts::Query,
+    pub query: &'static str,
 
     /// What language parser to use (refers in turn to a TreeSitterConfig).
-    pub(crate) parse_as: guess::Language,
+    pub parse_as: guess::Language,
 }
 
-/// Configuration for a tree-sitter parser.
+/// Pure language syntax configuration (no compiled tree-sitter objects).
 pub struct TreeSitterConfig {
-    /// The tree-sitter language parser.
-    pub(crate) language: ts::Language,
-
     /// Force these tree-sitter nodes to be difftastic atoms and
     /// ignore their children.
     ///
@@ -79,10 +72,10 @@ pub struct TreeSitterConfig {
 
     /// The tree-sitter query used for syntax highlighting this
     /// language.
-    highlight_query: ts::Query,
+    pub highlight_query: String,
 
     /// Sub-languages in use, if any.
-    pub(crate) sub_languages: Vec<TreeSitterSubLanguage>,
+    pub sub_languages: Vec<TreeSitterSubLanguage>,
 }
 
 // TODO: begin/end and object/end.
@@ -114,102 +107,60 @@ pub fn from_language(language: guess::Language) -> &'static TreeSitterConfig {
 fn build_config(language: guess::Language) -> TreeSitterConfig {
     use guess::Language::*;
     match language {
-        Ada => {
-            let language_fn = diffr_grammars::ADA;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string_literal", "character_literal"]
-                    .into_iter()
-                    .collect(),
-                delimiter_tokens: vec![("(", ")"), ("[", "]")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(
-                    &language,
-                    include_str!("../../vendored_parsers/highlights/ada.scm"),
-                )
-                .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Apex => {
-            let language_fn = diffr_grammars::APEX;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: [
-                    "string_literal",
-                    "null_literal",
-                    "boolean",
-                    "int",
-                    "decimal_floating_point_literal",
-                    "date_literal",
-                    "currency_literal",
-                ]
+        Ada => TreeSitterConfig {
+            atom_nodes: ["string_literal", "character_literal"]
                 .into_iter()
                 .collect(),
-                delimiter_tokens: vec![("[", "]"), ("(", ")"), ("{", "}")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(
-                    &language,
-                    tree_sitter_sfapex::apex::HIGHLIGHTS_QUERY,
-                )
-                .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Asm => {
-            let language_fn = diffr_grammars::ASM;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: vec!["string"].into_iter().collect(),
-                delimiter_tokens: vec![("(", ")"), ("[", "]"), ("{", "}")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_asm::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Bash => {
-            let language_fn = diffr_grammars::BASH;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string", "raw_string", "heredoc_body", "simple_expansion"]
-                    .into_iter()
-                    .collect(),
-                delimiter_tokens: vec![("(", ")"), ("{", "}"), ("[", "]")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_bash::HIGHLIGHT_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        C => {
-            let language_fn = diffr_grammars::C;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string_literal", "char_literal"].into_iter().collect(),
-                delimiter_tokens: vec![("(", ")"), ("{", "}"), ("[", "]")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_c::HIGHLIGHT_QUERY).unwrap(),
-                sub_languages: vec![],
-            }
-        }
+            delimiter_tokens: vec![("(", ")"), ("[", "]")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: include_str!("../../vendored_parsers/highlights/ada.scm").to_owned(),
+            sub_languages: vec![],
+        },
+        Apex => TreeSitterConfig {
+            atom_nodes: [
+                "string_literal",
+                "null_literal",
+                "boolean",
+                "int",
+                "decimal_floating_point_literal",
+                "date_literal",
+                "currency_literal",
+            ]
+            .into_iter()
+            .collect(),
+            delimiter_tokens: vec![("[", "]"), ("(", ")"), ("{", "}")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_sfapex::apex::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Asm => TreeSitterConfig {
+            atom_nodes: vec!["string"].into_iter().collect(),
+            delimiter_tokens: vec![("(", ")"), ("[", "]"), ("{", "}")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_asm::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Bash => TreeSitterConfig {
+            atom_nodes: ["string", "raw_string", "heredoc_body", "simple_expansion"]
+                .into_iter()
+                .collect(),
+            delimiter_tokens: vec![("(", ")"), ("{", "}"), ("[", "]")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_bash::HIGHLIGHT_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        C => TreeSitterConfig {
+            atom_nodes: ["string_literal", "char_literal"].into_iter().collect(),
+            delimiter_tokens: vec![("(", ")"), ("{", "}"), ("[", "]")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_c::HIGHLIGHT_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
         CPlusPlus => {
-            let language_fn = diffr_grammars::CPP;
-            let language = tree_sitter::Language::new(language_fn);
-
             let mut highlight_query = tree_sitter_c::HIGHLIGHT_QUERY.to_owned();
             highlight_query.push_str(tree_sitter_cpp::HIGHLIGHT_QUERY);
 
             TreeSitterConfig {
-                language: language.clone(),
                 // The C++ grammar extends the C grammar, so the node
                 // names are generally the same.
                 atom_nodes: ["string_literal", "char_literal", "raw_string_literal"]
@@ -217,230 +168,133 @@ fn build_config(language: guess::Language) -> TreeSitterConfig {
                     .collect(),
                 delimiter_tokens: vec![("(", ")"), ("{", "}"), ("[", "]"), ("<", ">")],
                 ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, &highlight_query).unwrap(),
+                highlight_query,
                 sub_languages: vec![],
             }
         }
-        Clojure => {
-            let language_fn = diffr_grammars::CLOJURE_ORCHARD;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["kwd_lit", "regex_lit"].into_iter().collect(),
-                delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]")]
-                    .into_iter()
-                    .collect(),
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(
-                    &language,
-                    tree_sitter_clojure_orchard::HIGHLIGHTS_QUERY,
-                )
-                .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        CMake => {
-            let language_fn = diffr_grammars::CMAKE;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["argument"].into_iter().collect(),
-                delimiter_tokens: vec![("(", ")")].into_iter().collect(),
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(
-                    &language,
-                    include_str!("../../vendored_parsers/highlights/cmake.scm"),
-                )
-                .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        CommonLisp => {
-            let language_fn = diffr_grammars::COMMONLISP;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["str_lit", "char_lit"].into_iter().collect(),
-                delimiter_tokens: vec![("(", ")")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, "").unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        CSharp => {
-            let language_fn = diffr_grammars::C_SHARP;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: [
-                    "string_literal",
-                    "verbatim_string_literal",
-                    "character_literal",
-                    "modifier",
-                ]
+        Clojure => TreeSitterConfig {
+            atom_nodes: ["kwd_lit", "regex_lit"].into_iter().collect(),
+            delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]")]
                 .into_iter()
                 .collect(),
-                delimiter_tokens: vec![("{", "}"), ("(", ")")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(
-                    &language,
-                    include_str!("../../vendored_parsers/highlights/c-sharp.scm"),
-                )
-                .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Css => {
-            let language_fn = diffr_grammars::CSS;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: [
-                    "integer_value",
-                    "float_value",
-                    "color_value",
-                    "string_value",
-                ]
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_clojure_orchard::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        CMake => TreeSitterConfig {
+            atom_nodes: ["argument"].into_iter().collect(),
+            delimiter_tokens: vec![("(", ")")].into_iter().collect(),
+            ignore_trailing_tokens: vec![],
+            highlight_query: include_str!("../../vendored_parsers/highlights/cmake.scm").to_owned(),
+            sub_languages: vec![],
+        },
+        CommonLisp => TreeSitterConfig {
+            atom_nodes: ["str_lit", "char_lit"].into_iter().collect(),
+            delimiter_tokens: vec![("(", ")")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: "".to_owned(),
+            sub_languages: vec![],
+        },
+        CSharp => TreeSitterConfig {
+            atom_nodes: [
+                "string_literal",
+                "verbatim_string_literal",
+                "character_literal",
+                "modifier",
+            ]
+            .into_iter()
+            .collect(),
+            delimiter_tokens: vec![("{", "}"), ("(", ")")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: include_str!("../../vendored_parsers/highlights/c-sharp.scm")
+                .to_owned(),
+            sub_languages: vec![],
+        },
+        Css => TreeSitterConfig {
+            atom_nodes: [
+                "integer_value",
+                "float_value",
+                "color_value",
+                "string_value",
+            ]
+            .into_iter()
+            .collect(),
+            delimiter_tokens: vec![("{", "}"), ("(", ")")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_css::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Dart => TreeSitterConfig {
+            atom_nodes: ["string_literal", "script_tag"].into_iter().collect(),
+            delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]"), ("<", ">")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_dart_orchard::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        DeviceTree => TreeSitterConfig {
+            atom_nodes: ["byte_string_literal", "string_literal"]
                 .into_iter()
                 .collect(),
-                delimiter_tokens: vec![("{", "}"), ("(", ")")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_css::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Dart => {
-            let language_fn = diffr_grammars::DART_ORCHARD;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string_literal", "script_tag"].into_iter().collect(),
-                delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]"), ("<", ">")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(
-                    &language,
-                    tree_sitter_dart_orchard::HIGHLIGHTS_QUERY,
-                )
-                .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        DeviceTree => {
-            let language_fn = diffr_grammars::DEVICETREE;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["byte_string_literal", "string_literal"]
-                    .into_iter()
-                    .collect(),
-                delimiter_tokens: vec![("<", ">"), ("{", "}"), ("(", ")")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(
-                    &language,
-                    include_str!("../../vendored_parsers/highlights/devicetree.scm"),
-                )
-                .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Dockerfile => {
-            let language_fn = diffr_grammars::CONTAINERFILE;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: [
-                    "shell_command",
-                    "json_string",
-                    "double_quoted_string",
-                    "single_quoted_string",
-                    "unquoted_string",
-                    "image_name",
-                    "image_tag",
-                    "image_digest",
-                ]
+            delimiter_tokens: vec![("<", ">"), ("{", "}"), ("(", ")")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: include_str!("../../vendored_parsers/highlights/devicetree.scm")
+                .to_owned(),
+            sub_languages: vec![],
+        },
+        Dockerfile => TreeSitterConfig {
+            atom_nodes: [
+                "shell_command",
+                "json_string",
+                "double_quoted_string",
+                "single_quoted_string",
+                "unquoted_string",
+                "image_name",
+                "image_tag",
+                "image_digest",
+            ]
+            .into_iter()
+            .collect(),
+            delimiter_tokens: vec![("[", "]"), ("{", "}")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_containerfile::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Elixir => TreeSitterConfig {
+            atom_nodes: vec!["string", "sigil", "heredoc"].into_iter().collect(),
+            delimiter_tokens: vec![("(", ")"), ("{", "}"), ("do", "end")]
                 .into_iter()
                 .collect(),
-                delimiter_tokens: vec![("[", "]"), ("{", "}")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(
-                    &language,
-                    tree_sitter_containerfile::HIGHLIGHTS_QUERY,
-                )
-                .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Elixir => {
-            let language_fn = diffr_grammars::ELIXIR;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: vec!["string", "sigil", "heredoc"].into_iter().collect(),
-                delimiter_tokens: vec![("(", ")"), ("{", "}"), ("do", "end")]
-                    .into_iter()
-                    .collect(),
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_elixir::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Elm => {
-            let language_fn = diffr_grammars::ELM;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string_constant_expr"].into_iter().collect(),
-                delimiter_tokens: vec![("{", "}"), ("[", "]"), ("(", ")")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_elm::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        EmacsLisp => {
-            let language_fn = diffr_grammars::ELISP;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: [].into_iter().collect(),
-                ignore_trailing_tokens: vec![],
-                delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]")]
-                    .into_iter()
-                    .collect(),
-                highlight_query: ts::Query::new(&language, tree_sitter_elisp::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Erlang => {
-            let language_fn = diffr_grammars::ERLANG;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: [].into_iter().collect(),
-                delimiter_tokens: vec![("(", ")"), ("{", "}"), ("[", "]")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_erlang::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_elixir::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Elm => TreeSitterConfig {
+            atom_nodes: ["string_constant_expr"].into_iter().collect(),
+            delimiter_tokens: vec![("{", "}"), ("[", "]"), ("(", ")")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_elm::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        EmacsLisp => TreeSitterConfig {
+            atom_nodes: [].into_iter().collect(),
+            ignore_trailing_tokens: vec![],
+            delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]")]
+                .into_iter()
+                .collect(),
+            highlight_query: tree_sitter_elisp::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Erlang => TreeSitterConfig {
+            atom_nodes: [].into_iter().collect(),
+            delimiter_tokens: vec![("(", ")"), ("{", "}"), ("[", "]")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_erlang::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
         Fish => {
-            let language = tree_sitter::Language::new(diffr_grammars::FISH);
-            let highlight_query =
-                ts::Query::new(&language, tree_sitter_fish::HIGHLIGHTS_QUERY).unwrap();
+            let highlight_query = (tree_sitter_fish::HIGHLIGHTS_QUERY).to_owned();
 
             TreeSitterConfig {
-                language,
                 atom_nodes: ["single_quote_string", "double_quote_string"]
                     .into_iter()
                     .collect(),
@@ -450,165 +304,105 @@ fn build_config(language: guess::Language) -> TreeSitterConfig {
                 sub_languages: vec![],
             }
         }
-        FSharp => {
-            let language_fn = diffr_grammars::FSHARP;
-            let language = tree_sitter::Language::new(language_fn);
+        FSharp => TreeSitterConfig {
+            atom_nodes: ["string", "triple_quoted_string"].into_iter().collect(),
+            delimiter_tokens: vec![("(", ")"), ("[", "]"), ("{", "}")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_fsharp::HIGHLIGHTS_QUERY.to_owned(),
 
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string", "triple_quoted_string"].into_iter().collect(),
-                delimiter_tokens: vec![("(", ")"), ("[", "]"), ("{", "}")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_fsharp::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-
-                sub_languages: vec![],
-            }
-        }
-        Fortran => {
-            let language_fn = diffr_grammars::FORTRAN;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string_literal", "number_literal"].into_iter().collect(),
-                delimiter_tokens: vec![("(", ")"), ("(/", "/)"), ("[", "]")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_fortran::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Gleam => {
-            let language_fn = diffr_grammars::GLEAM;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string"].into_iter().collect(),
-                delimiter_tokens: vec![("(", ")"), ("[", "]"), ("{", "}")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_gleam::HIGHLIGHT_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Go => {
-            let language_fn = diffr_grammars::GO;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["interpreted_string_literal", "raw_string_literal"]
-                    .into_iter()
-                    .collect(),
-                delimiter_tokens: vec![("{", "}"), ("[", "]"), ("(", ")")]
-                    .into_iter()
-                    .collect(),
-                ignore_trailing_tokens: vec![("parameter_list", ","), ("argument_list", ",")],
-                highlight_query: ts::Query::new(&language, tree_sitter_go::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Haskell => {
-            let language_fn = diffr_grammars::HASKELL;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["qualified_variable"].into_iter().collect(),
-                delimiter_tokens: vec![("[", "]"), ("(", ")")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_haskell::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Hcl => {
-            let language_fn = diffr_grammars::HCL;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string_lit", "heredoc_template"].into_iter().collect(),
-                delimiter_tokens: vec![
-                    ("[", "]"),
-                    ("(", ")"),
-                    ("{", "}"),
-                    ("%{", "}"),
-                    ("%{~", "~}"),
-                    ("${", "}"),
-                ],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(
-                    &language,
-                    include_str!("../../vendored_parsers/highlights/hcl.scm"),
-                )
-                .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Html => {
-            let language_fn = diffr_grammars::HTML;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: [
-                    "doctype",
-                    "quoted_attribute_value",
-                    "raw_text",
-                    "tag_name",
-                    "text",
-                ]
+            sub_languages: vec![],
+        },
+        Fortran => TreeSitterConfig {
+            atom_nodes: ["string_literal", "number_literal"].into_iter().collect(),
+            delimiter_tokens: vec![("(", ")"), ("(/", "/)"), ("[", "]")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_fortran::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Gleam => TreeSitterConfig {
+            atom_nodes: ["string"].into_iter().collect(),
+            delimiter_tokens: vec![("(", ")"), ("[", "]"), ("{", "}")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_gleam::HIGHLIGHT_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Go => TreeSitterConfig {
+            atom_nodes: ["interpreted_string_literal", "raw_string_literal"]
                 .into_iter()
                 .collect(),
-                delimiter_tokens: vec![("<", ">"), ("<!", ">"), ("<!--", "-->")]
-                    .into_iter()
-                    .collect(),
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_html::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![
-                    TreeSitterSubLanguage {
-                        query: ts::Query::new(&language, "(style_element (raw_text) @contents)")
-                            .unwrap(),
-                        parse_as: Css,
-                    },
-                    TreeSitterSubLanguage {
-                        query: ts::Query::new(&language, "(script_element (raw_text) @contents)")
-                            .unwrap(),
-                        parse_as: JavaScript,
-                    },
-                ],
-            }
-        }
-        Janet => {
-            let language = tree_sitter::Language::new(diffr_grammars::JANET_SIMPLE);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: [].into_iter().collect(),
-                delimiter_tokens: vec![
-                    ("@{", "}"),
-                    ("@(", ")"),
-                    ("@[", "]"),
-                    ("{", "}"),
-                    ("(", ")"),
-                    ("[", "]"),
-                ]
+            delimiter_tokens: vec![("{", "}"), ("[", "]"), ("(", ")")]
                 .into_iter()
                 .collect(),
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(
-                    &language,
-                    include_str!("../../vendored_parsers/highlights/janet_simple.scm"),
-                )
-                .unwrap(),
-                sub_languages: vec![],
-            }
-        }
+            ignore_trailing_tokens: vec![("parameter_list", ","), ("argument_list", ",")],
+            highlight_query: tree_sitter_go::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Haskell => TreeSitterConfig {
+            atom_nodes: ["qualified_variable"].into_iter().collect(),
+            delimiter_tokens: vec![("[", "]"), ("(", ")")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_haskell::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Hcl => TreeSitterConfig {
+            atom_nodes: ["string_lit", "heredoc_template"].into_iter().collect(),
+            delimiter_tokens: vec![
+                ("[", "]"),
+                ("(", ")"),
+                ("{", "}"),
+                ("%{", "}"),
+                ("%{~", "~}"),
+                ("${", "}"),
+            ],
+            ignore_trailing_tokens: vec![],
+            highlight_query: include_str!("../../vendored_parsers/highlights/hcl.scm").to_owned(),
+            sub_languages: vec![],
+        },
+        Html => TreeSitterConfig {
+            atom_nodes: [
+                "doctype",
+                "quoted_attribute_value",
+                "raw_text",
+                "tag_name",
+                "text",
+            ]
+            .into_iter()
+            .collect(),
+            delimiter_tokens: vec![("<", ">"), ("<!", ">"), ("<!--", "-->")]
+                .into_iter()
+                .collect(),
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_html::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![
+                TreeSitterSubLanguage {
+                    query: "(style_element (raw_text) @contents)",
+                    parse_as: Css,
+                },
+                TreeSitterSubLanguage {
+                    query: "(script_element (raw_text) @contents)",
+                    parse_as: JavaScript,
+                },
+            ],
+        },
+        Janet => TreeSitterConfig {
+            atom_nodes: [].into_iter().collect(),
+            delimiter_tokens: vec![
+                ("@{", "}"),
+                ("@(", ")"),
+                ("@[", "]"),
+                ("{", "}"),
+                ("(", ")"),
+                ("[", "]"),
+            ]
+            .into_iter()
+            .collect(),
+            ignore_trailing_tokens: vec![],
+            highlight_query: include_str!("../../vendored_parsers/highlights/janet_simple.scm")
+                .to_owned(),
+            sub_languages: vec![],
+        },
         Java => {
-            let language_fn = diffr_grammars::JAVA_ORCHARD;
-            let language = tree_sitter::Language::new(language_fn);
             TreeSitterConfig {
-                language: language.clone(),
                 atom_nodes: [
                     "string_literal",
                     // The Java parser has a subnode (boolean_type
@@ -629,20 +423,12 @@ fn build_config(language: guess::Language) -> TreeSitterConfig {
                 delimiter_tokens: vec![("(", ")"), ("{", "}"), ("[", "]")],
                 // There aren't many places where Java allows trailing commas.
                 ignore_trailing_tokens: vec![("enum_body", ","), ("array_initializer", ",")],
-                highlight_query: ts::Query::new(
-                    &language,
-                    tree_sitter_java_orchard::HIGHLIGHTS_QUERY,
-                )
-                .unwrap(),
+                highlight_query: tree_sitter_java_orchard::HIGHLIGHTS_QUERY.to_owned(),
                 sub_languages: vec![],
             }
         }
         JavaScript | JavascriptJsx => {
-            let language_fn = diffr_grammars::JAVASCRIPT;
-            let language = tree_sitter::Language::new(language_fn);
-
             TreeSitterConfig {
-                language: language.clone(),
                 atom_nodes: ["string", "template_string", "regex"].into_iter().collect(),
                 delimiter_tokens: vec![
                     ("[", "]"),
@@ -662,53 +448,33 @@ fn build_config(language: guess::Language) -> TreeSitterConfig {
                     ("formal_parameters", ","),
                     ("named_imports", ","),
                 ],
-                highlight_query: ts::Query::new(&language, tree_sitter_javascript::HIGHLIGHT_QUERY)
-                    .unwrap(),
+                highlight_query: tree_sitter_javascript::HIGHLIGHT_QUERY.to_owned(),
                 sub_languages: vec![],
             }
         }
-        Json => {
-            let language_fn = diffr_grammars::JSON;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string"].into_iter().collect(),
-                delimiter_tokens: vec![("{", "}"), ("[", "]")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_json::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Julia => {
-            let language_fn = diffr_grammars::JULIA;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: [
-                    "string_literal",
-                    "prefixed_string_literal",
-                    "command_literal",
-                    "character_literal",
-                ]
-                .into_iter()
-                .collect(),
-                delimiter_tokens: vec![("{", "}"), ("[", "]"), ("(", ")")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(
-                    &language,
-                    include_str!("../../vendored_parsers/highlights/julia.scm"),
-                )
-                .unwrap(),
-                sub_languages: vec![],
-            }
-        }
+        Json => TreeSitterConfig {
+            atom_nodes: ["string"].into_iter().collect(),
+            delimiter_tokens: vec![("{", "}"), ("[", "]")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_json::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Julia => TreeSitterConfig {
+            atom_nodes: [
+                "string_literal",
+                "prefixed_string_literal",
+                "command_literal",
+                "character_literal",
+            ]
+            .into_iter()
+            .collect(),
+            delimiter_tokens: vec![("{", "}"), ("[", "]"), ("(", ")")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: include_str!("../../vendored_parsers/highlights/julia.scm").to_owned(),
+            sub_languages: vec![],
+        },
         Kotlin => {
-            let language = tree_sitter::Language::new(diffr_grammars::KOTLIN);
             TreeSitterConfig {
-                language: language.clone(),
                 // Flattening nullable type means we can't diff the
                 // structure of complex types within, but it beats
                 // ignoring nullable changes.
@@ -725,218 +491,127 @@ fn build_config(language: guess::Language) -> TreeSitterConfig {
                     .into_iter()
                     .collect(),
                 ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(
-                    &language,
-                    include_str!("../../vendored_parsers/highlights/kotlin.scm"),
-                )
-                .unwrap(),
+                highlight_query: include_str!("../../vendored_parsers/highlights/kotlin.scm")
+                    .to_owned(),
                 sub_languages: vec![],
             }
         }
-        LaTeX => {
-            let language = tree_sitter::Language::new(diffr_grammars::LATEX);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: [].into_iter().collect(),
-                delimiter_tokens: vec![("{", "}"), ("[", "]")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(
-                    &language,
-                    include_str!("../../vendored_parsers/highlights/latex.scm"),
-                )
-                .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Lua => {
-            let language_fn = diffr_grammars::LUA;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string"].into_iter().collect(),
-                delimiter_tokens: vec![("(", ")"), ("{", "}"), ("[", "]")]
-                    .into_iter()
-                    .collect(),
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_lua::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Make => {
-            let language_fn = diffr_grammars::MAKE;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["shell_text", "text"].into_iter().collect(),
-                delimiter_tokens: vec![("(", ")")].into_iter().collect(),
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_make::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![TreeSitterSubLanguage {
-                    query: ts::Query::new(&language, "(shell_function (shell_command) @contents)")
-                        .unwrap(),
-                    parse_as: Bash,
-                }],
-            }
-        }
-        Newick => {
-            let language_fn = diffr_grammars::NEWICK;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: [].into_iter().collect(),
-                delimiter_tokens: vec![("(", ")")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(
-                    &language,
-                    include_str!("../../vendored_parsers/highlights/newick.scm"),
-                )
-                .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Nix => {
-            let language_fn = diffr_grammars::NIX;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string_expression", "indented_string_expression"]
-                    .into_iter()
-                    .collect(),
-                delimiter_tokens: vec![("{", "}"), ("[", "]")].into_iter().collect(),
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_nix::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        ObjC => {
-            let language_fn = diffr_grammars::OBJC;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string_literal"].into_iter().collect(),
-                delimiter_tokens: vec![
-                    ("(", ")"),
-                    ("{", "}"),
-                    ("[", "]"),
-                    ("@(", ")"),
-                    ("@{", "}"),
-                    ("@[", "]"),
-                ],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_objc::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        OCaml => {
-            let language_fn = diffr_grammars::OCAML;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: OCAML_ATOM_NODES.iter().copied().collect(),
-                delimiter_tokens: vec![("(", ")"), ("[", "]"), ("{", "}")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_ocaml::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
+        LaTeX => TreeSitterConfig {
+            atom_nodes: [].into_iter().collect(),
+            delimiter_tokens: vec![("{", "}"), ("[", "]")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: include_str!("../../vendored_parsers/highlights/latex.scm").to_owned(),
+            sub_languages: vec![],
+        },
+        Lua => TreeSitterConfig {
+            atom_nodes: ["string"].into_iter().collect(),
+            delimiter_tokens: vec![("(", ")"), ("{", "}"), ("[", "]")]
+                .into_iter()
+                .collect(),
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_lua::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Make => TreeSitterConfig {
+            atom_nodes: ["shell_text", "text"].into_iter().collect(),
+            delimiter_tokens: vec![("(", ")")].into_iter().collect(),
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_make::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![TreeSitterSubLanguage {
+                query: "(shell_function (shell_command) @contents)",
+                parse_as: Bash,
+            }],
+        },
+        Newick => TreeSitterConfig {
+            atom_nodes: [].into_iter().collect(),
+            delimiter_tokens: vec![("(", ")")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: include_str!("../../vendored_parsers/highlights/newick.scm")
+                .to_owned(),
+            sub_languages: vec![],
+        },
+        Nix => TreeSitterConfig {
+            atom_nodes: ["string_expression", "indented_string_expression"]
+                .into_iter()
+                .collect(),
+            delimiter_tokens: vec![("{", "}"), ("[", "]")].into_iter().collect(),
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_nix::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        ObjC => TreeSitterConfig {
+            atom_nodes: ["string_literal"].into_iter().collect(),
+            delimiter_tokens: vec![
+                ("(", ")"),
+                ("{", "}"),
+                ("[", "]"),
+                ("@(", ")"),
+                ("@{", "}"),
+                ("@[", "]"),
+            ],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_objc::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        OCaml => TreeSitterConfig {
+            atom_nodes: OCAML_ATOM_NODES.iter().copied().collect(),
+            delimiter_tokens: vec![("(", ")"), ("[", "]"), ("{", "}")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_ocaml::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
         OCamlInterface => {
-            let language_fn = diffr_grammars::OCAML_INTERFACE;
-            let language = tree_sitter::Language::new(language_fn);
             TreeSitterConfig {
-                language: language.clone(),
                 atom_nodes: OCAML_ATOM_NODES.iter().copied().collect(),
                 delimiter_tokens: vec![("(", ")"), ("[", "]"), ("{", "}")],
                 ignore_trailing_tokens: vec![],
                 // TODO: why doesn't tree_sitter_ocaml::HIGHLIGHTS_QUERY work here?
-                highlight_query: ts::Query::new(&language, "").unwrap(),
+                highlight_query: "".to_owned(),
                 sub_languages: vec![],
             }
         }
-        Pascal => {
-            let language_fn = diffr_grammars::PASCAL;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: [].into_iter().collect(),
-                delimiter_tokens: vec![("(", ")"), ("[", "]")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(
-                    &language,
-                    include_str!("../../vendored_parsers/highlights/pascal.scm"),
-                )
-                .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Perl => {
-            let language_fn = diffr_grammars::PERL;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: [
-                    "scalar",
-                    "container_variable",
-                    "match_regexp",
-                    "quoted_regexp",
-                    "substitution_regexp",
-                    "string_literal",
-                    "interpolated_string_literal",
-                    "heredoc_content",
-                ]
-                .into_iter()
-                .collect(),
-                delimiter_tokens: vec![("(", ")"), ("{", "}"), ("[", "]")],
-                highlight_query: ts::Query::new(&language, ts_parser_perl::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                ignore_trailing_tokens: vec![],
-                sub_languages: vec![],
-            }
-        }
-        Php => {
-            let language_fn = diffr_grammars::PHP;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string", "encapsed_string"].into_iter().collect(),
-                delimiter_tokens: vec![("(", ")"), ("[", "]"), ("{", "}")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_php::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Proto => {
-            let language_fn = diffr_grammars::PROTO;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string"].into_iter().collect(),
-                delimiter_tokens: vec![("{", "}")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(
-                    &language,
-                    include_str!("../../vendored_parsers/highlights/proto.scm"),
-                )
-                .unwrap(),
-                sub_languages: vec![],
-            }
-        }
+        Pascal => TreeSitterConfig {
+            atom_nodes: [].into_iter().collect(),
+            delimiter_tokens: vec![("(", ")"), ("[", "]")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: include_str!("../../vendored_parsers/highlights/pascal.scm")
+                .to_owned(),
+            sub_languages: vec![],
+        },
+        Perl => TreeSitterConfig {
+            atom_nodes: [
+                "scalar",
+                "container_variable",
+                "match_regexp",
+                "quoted_regexp",
+                "substitution_regexp",
+                "string_literal",
+                "interpolated_string_literal",
+                "heredoc_content",
+            ]
+            .into_iter()
+            .collect(),
+            delimiter_tokens: vec![("(", ")"), ("{", "}"), ("[", "]")],
+            highlight_query: ts_parser_perl::HIGHLIGHTS_QUERY.to_owned(),
+            ignore_trailing_tokens: vec![],
+            sub_languages: vec![],
+        },
+        Php => TreeSitterConfig {
+            atom_nodes: ["string", "encapsed_string"].into_iter().collect(),
+            delimiter_tokens: vec![("(", ")"), ("[", "]"), ("{", "}")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_php::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Proto => TreeSitterConfig {
+            atom_nodes: ["string"].into_iter().collect(),
+            delimiter_tokens: vec![("{", "}")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: include_str!("../../vendored_parsers/highlights/proto.scm").to_owned(),
+            sub_languages: vec![],
+        },
         Python => {
-            let language_fn = diffr_grammars::PYTHON;
-            let language = tree_sitter::Language::new(language_fn);
             TreeSitterConfig {
-                language: language.clone(),
                 atom_nodes: ["string"].into_iter().collect(),
                 delimiter_tokens: vec![("(", ")"), ("[", "]"), ("{", "}")],
                 ignore_trailing_tokens: vec![
@@ -948,83 +623,56 @@ fn build_config(language: guess::Language) -> TreeSitterConfig {
                     ("argument_list", ","),
                     ("parameters", ","),
                 ],
-                highlight_query: ts::Query::new(&language, tree_sitter_python::HIGHLIGHTS_QUERY)
-                    .unwrap(),
+                highlight_query: tree_sitter_python::HIGHLIGHTS_QUERY.to_owned(),
                 sub_languages: vec![],
             }
         }
         Qml => {
-            let language_fn = diffr_grammars::QMLJS;
-            let language = tree_sitter::Language::new(language_fn);
-
             let mut highlight_query = tree_sitter_javascript::HIGHLIGHT_QUERY.to_owned();
             highlight_query.push_str(tree_sitter_typescript::HIGHLIGHTS_QUERY);
             highlight_query.push_str(tree_sitter_qmljs::HIGHLIGHTS_QUERY);
 
             TreeSitterConfig {
-                language: language.clone(),
                 atom_nodes: ["string", "template_string", "regex"].into_iter().collect(),
                 delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]"), ("<", ">")],
                 ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, &highlight_query).unwrap(),
+                highlight_query,
                 sub_languages: vec![],
             }
         }
-        R => {
-            let language_fn = diffr_grammars::R;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string", "special"].into_iter().collect(),
-                delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_r::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Racket => {
-            let language_fn = diffr_grammars::RACKET;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string", "byte_string", "regex", "here_string"]
-                    .into_iter()
-                    .collect(),
-                delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_racket::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Ruby => {
-            let language_fn = diffr_grammars::RUBY;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string", "heredoc_body", "regex"].into_iter().collect(),
-                delimiter_tokens: vec![
-                    ("{", "}"),
-                    ("(", ")"),
-                    ("[", "]"),
-                    ("|", "|"),
-                    ("def", "end"),
-                    ("begin", "end"),
-                    ("class", "end"),
-                ],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_ruby::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
+        R => TreeSitterConfig {
+            atom_nodes: ["string", "special"].into_iter().collect(),
+            delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_r::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Racket => TreeSitterConfig {
+            atom_nodes: ["string", "byte_string", "regex", "here_string"]
+                .into_iter()
+                .collect(),
+            delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_racket::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Ruby => TreeSitterConfig {
+            atom_nodes: ["string", "heredoc_body", "regex"].into_iter().collect(),
+            delimiter_tokens: vec![
+                ("{", "}"),
+                ("(", ")"),
+                ("[", "]"),
+                ("|", "|"),
+                ("def", "end"),
+                ("begin", "end"),
+                ("class", "end"),
+            ],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_ruby::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
         Rust => {
-            let language_fn = diffr_grammars::RUST_ORCHARD;
-            let language = tree_sitter::Language::new(language_fn);
-
             TreeSitterConfig {
-                language: language.clone(),
                 atom_nodes: ["char_literal", "string_literal", "raw_string_literal"]
                     .into_iter()
                     .collect(),
@@ -1044,120 +692,73 @@ fn build_config(language: guess::Language) -> TreeSitterConfig {
                     // important to keep vec![1] and vec![1,] as equivalent.
                     ("token_tree", ","),
                 ],
-                highlight_query: ts::Query::new(
-                    &language,
-                    tree_sitter_rust_orchard::HIGHLIGHTS_QUERY,
-                )
-                .unwrap(),
+                highlight_query: tree_sitter_rust_orchard::HIGHLIGHTS_QUERY.to_owned(),
                 sub_languages: vec![],
             }
         }
-        Scala => {
-            let language_fn = diffr_grammars::SCALA;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string", "interpolated_string_expression"]
-                    .into_iter()
-                    .collect(),
-                delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]")],
-                ignore_trailing_tokens: vec![
-                    ("arguments", ","),
-                    ("parameters", ","),
-                    ("class_parameters", ","),
-                    ("type_parameters", ","),
-                    ("type_arguments", ","),
-                    ("tuple_expression", ","),
-                    ("tuple_type", ","),
-                    ("tuple_pattern", ","),
-                    ("bindings", ","),
-                    ("namespace_selectors", ","),
-                ],
-                highlight_query: ts::Query::new(&language, tree_sitter_scala::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Scheme => {
-            let language_fn = diffr_grammars::SCHEME;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string"].into_iter().collect(),
-                delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_scheme::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Smali => {
-            let language = tree_sitter::Language::new(diffr_grammars::SMALI);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string"].into_iter().collect(),
-                delimiter_tokens: Vec::new(),
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(
-                    &language,
-                    include_str!("../../vendored_parsers/highlights/smali.scm"),
-                )
-                .unwrap(),
-                sub_languages: Vec::new(),
-            }
-        }
-        Solidity => {
-            let language_fn = diffr_grammars::SOLIDITY;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string", "hex_string_literal", "unicode_string_literal"]
-                    .into_iter()
-                    .collect(),
-                delimiter_tokens: vec![("[", "]"), ("(", ")"), ("{", "}")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_solidity::HIGHLIGHT_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Sql => {
-            let language_fn = diffr_grammars::SQL;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string", "identifier"].into_iter().collect(),
-                delimiter_tokens: vec![("(", ")")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_sequel::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Swift => {
-            let language_fn = diffr_grammars::SWIFT;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["line_string_literal"].into_iter().collect(),
-                delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]"), ("<", ">")],
-                ignore_trailing_tokens: vec![
-                    ("value_arguments", ","),
-                    ("array_literal", ","),
-                    ("dictionary_literal", ","),
-                ],
-                highlight_query: ts::Query::new(&language, tree_sitter_swift::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
+        Scala => TreeSitterConfig {
+            atom_nodes: ["string", "interpolated_string_expression"]
+                .into_iter()
+                .collect(),
+            delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]")],
+            ignore_trailing_tokens: vec![
+                ("arguments", ","),
+                ("parameters", ","),
+                ("class_parameters", ","),
+                ("type_parameters", ","),
+                ("type_arguments", ","),
+                ("tuple_expression", ","),
+                ("tuple_type", ","),
+                ("tuple_pattern", ","),
+                ("bindings", ","),
+                ("namespace_selectors", ","),
+            ],
+            highlight_query: tree_sitter_scala::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Scheme => TreeSitterConfig {
+            atom_nodes: ["string"].into_iter().collect(),
+            delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_scheme::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Smali => TreeSitterConfig {
+            atom_nodes: ["string"].into_iter().collect(),
+            delimiter_tokens: Vec::new(),
+            ignore_trailing_tokens: vec![],
+            highlight_query: include_str!("../../vendored_parsers/highlights/smali.scm").to_owned(),
+            sub_languages: Vec::new(),
+        },
+        Solidity => TreeSitterConfig {
+            atom_nodes: ["string", "hex_string_literal", "unicode_string_literal"]
+                .into_iter()
+                .collect(),
+            delimiter_tokens: vec![("[", "]"), ("(", ")"), ("{", "}")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_solidity::HIGHLIGHT_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Sql => TreeSitterConfig {
+            atom_nodes: ["string", "identifier"].into_iter().collect(),
+            delimiter_tokens: vec![("(", ")")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_sequel::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Swift => TreeSitterConfig {
+            atom_nodes: ["line_string_literal"].into_iter().collect(),
+            delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]"), ("<", ">")],
+            ignore_trailing_tokens: vec![
+                ("value_arguments", ","),
+                ("array_literal", ","),
+                ("dictionary_literal", ","),
+            ],
+            highlight_query: tree_sitter_swift::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
         Toml => {
-            let language_fn = diffr_grammars::TOML;
-            let language = tree_sitter::Language::new(language_fn);
-
             TreeSitterConfig {
-                language: language.clone(),
                 atom_nodes: ["string", "quoted_key"].into_iter().collect(),
                 delimiter_tokens: vec![("{", "}"), ("[", "]")],
                 ignore_trailing_tokens: vec![
@@ -1167,24 +768,15 @@ fn build_config(language: guess::Language) -> TreeSitterConfig {
                     // https://github.com/toml-lang/toml/pull/904
                     // but the tree-sitter parser doesn't allow that syntax yet.
                 ],
-                highlight_query: ts::Query::new(&language, tree_sitter_toml_ng::HIGHLIGHTS_QUERY)
-                    .unwrap(),
+                highlight_query: tree_sitter_toml_ng::HIGHLIGHTS_QUERY.to_owned(),
                 sub_languages: vec![],
             }
         }
         TypeScript | TypeScriptTsx => {
-            let language_fn = if language == TypeScript {
-                diffr_grammars::TYPESCRIPT
-            } else {
-                diffr_grammars::TSX_DIFFR
-            };
-            let language = tree_sitter::Language::new(language_fn);
-
             let mut highlight_query = tree_sitter_javascript::HIGHLIGHT_QUERY.to_owned();
             highlight_query.push_str(tree_sitter_typescript::HIGHLIGHTS_QUERY);
 
             TreeSitterConfig {
-                language: language.clone(),
                 atom_nodes: ["string", "template_string", "regex", "predefined_type"]
                     .into_iter()
                     .collect(),
@@ -1198,205 +790,81 @@ fn build_config(language: guess::Language) -> TreeSitterConfig {
                     ("formal_parameters", ","),
                     ("named_imports", ","),
                 ],
-                highlight_query: ts::Query::new(&language, &highlight_query).unwrap(),
+                highlight_query,
                 sub_languages: vec![],
             }
         }
         Xml => {
-            let language_fn = diffr_grammars::XML;
-            let language = tree_sitter::Language::new(language_fn);
-
             TreeSitterConfig {
-                language: language.clone(),
                 // XMLDecl is the <?xml ...?> header, but the parser
                 // just treats it as a sequence of tokens rather than
                 // e.g. string subexpressions, so flatten.
                 ignore_trailing_tokens: vec![],
                 atom_nodes: ["AttValue", "XMLDecl"].into_iter().collect(),
                 delimiter_tokens: vec![("<", ">")],
-                highlight_query: ts::Query::new(&language, tree_sitter_xml::XML_HIGHLIGHT_QUERY)
-                    .unwrap(),
+                highlight_query: tree_sitter_xml::XML_HIGHLIGHT_QUERY.to_owned(),
                 sub_languages: vec![],
             }
         }
-        Yaml => {
-            let language_fn = diffr_grammars::YAML;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: [
-                    "string_scalar",
-                    "double_quote_scalar",
-                    "single_quote_scalar",
-                    "block_scalar",
-                ]
+        Yaml => TreeSitterConfig {
+            atom_nodes: [
+                "string_scalar",
+                "double_quote_scalar",
+                "single_quote_scalar",
+                "block_scalar",
+            ]
+            .into_iter()
+            .collect(),
+            ignore_trailing_tokens: vec![],
+            delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]")],
+            highlight_query: tree_sitter_yaml::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Verilog => TreeSitterConfig {
+            ignore_trailing_tokens: vec![],
+            atom_nodes: ["integral_number"].into_iter().collect(),
+            delimiter_tokens: vec![("(", ")"), ("[", "]"), ("begin", "end")],
+            highlight_query: include_str!("../../vendored_parsers/highlights/verilog.scm")
+                .to_owned(),
+            sub_languages: vec![],
+        },
+        Vhdl => TreeSitterConfig {
+            atom_nodes: [].into_iter().collect(),
+            delimiter_tokens: vec![("(", ")")],
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_vhdl::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
+        Zig => TreeSitterConfig {
+            atom_nodes: ["string"].into_iter().collect(),
+            delimiter_tokens: vec![("{", "}"), ("[", "]"), ("(", ")")]
                 .into_iter()
                 .collect(),
-                ignore_trailing_tokens: vec![],
-                delimiter_tokens: vec![("{", "}"), ("(", ")"), ("[", "]")],
-                highlight_query: ts::Query::new(&language, tree_sitter_yaml::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Verilog => {
-            let language_fn = diffr_grammars::VERILOG;
-            let language = tree_sitter::Language::new(language_fn);
-            TreeSitterConfig {
-                ignore_trailing_tokens: vec![],
-                language: language.clone(),
-                atom_nodes: ["integral_number"].into_iter().collect(),
-                delimiter_tokens: vec![("(", ")"), ("[", "]"), ("begin", "end")],
-                highlight_query: ts::Query::new(
-                    &language,
-                    include_str!("../../vendored_parsers/highlights/verilog.scm"),
-                )
-                .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Vhdl => {
-            let language_fn = diffr_grammars::VHDL;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: [].into_iter().collect(),
-                delimiter_tokens: vec![("(", ")")],
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_vhdl::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
-        Zig => {
-            let language_fn = diffr_grammars::ZIG;
-            let language = tree_sitter::Language::new(language_fn);
-
-            TreeSitterConfig {
-                language: language.clone(),
-                atom_nodes: ["string"].into_iter().collect(),
-                delimiter_tokens: vec![("{", "}"), ("[", "]"), ("(", ")")]
-                    .into_iter()
-                    .collect(),
-                ignore_trailing_tokens: vec![],
-                highlight_query: ts::Query::new(&language, tree_sitter_zig::HIGHLIGHTS_QUERY)
-                    .unwrap(),
-                sub_languages: vec![],
-            }
-        }
+            ignore_trailing_tokens: vec![],
+            highlight_query: tree_sitter_zig::HIGHLIGHTS_QUERY.to_owned(),
+            sub_languages: vec![],
+        },
     }
 }
 
-/// Parse `src` with tree-sitter.
-pub fn to_tree(src: &str, config: &TreeSitterConfig) -> tree_sitter::Tree {
-    let mut parser = ts::Parser::new();
-    parser
-        .set_language(&config.language)
-        .expect("Incompatible tree-sitter version");
-
-    parser.parse(src, None).unwrap()
-}
-
-#[derive(Debug)]
-pub(crate) struct ExceededByteLimit(pub(crate) usize);
-
-pub(crate) fn to_tree_with_limit(
-    diff_options: &DiffOptions,
-    config: &TreeSitterConfig,
-    lhs_src: &str,
-    rhs_src: &str,
-) -> Result<(tree_sitter::Tree, tree_sitter::Tree), ExceededByteLimit> {
-    if lhs_src.len() > diff_options.byte_limit || rhs_src.len() > diff_options.byte_limit {
-        let num_bytes = std::cmp::max(lhs_src.len(), rhs_src.len());
-        return Err(ExceededByteLimit(num_bytes));
-    }
-
-    Ok((to_tree(lhs_src, config), to_tree(rhs_src, config)))
-}
-
-/// Find any nodes that can be parsed as other languages (e.g. JavaScript embedded in HTML),
-/// and return a map of their node IDs mapped to parsed trees. Every time we see such a node,
-/// we will ignore it and recurse into the root node of the given tree instead.
-pub(crate) fn parse_subtrees(
-    src: &str,
-    config: &LanguageParams,
-    tree: &tree_sitter::Tree,
-) -> Result<
-    DftHashMap<
-        usize,
-        (
-            tree_sitter::Tree,
-            &'static TreeSitterConfig,
-            HighlightedNodeIds,
-        ),
-    >,
-    folds::Conflict,
-> {
-    let mut subtrees = DftHashMap::default();
-
-    for (language, subconfig) in config.sub_languages() {
-        let mut query_cursor = tree_sitter::QueryCursor::new();
-        let mut query_matches =
-            query_cursor.matches(&language.query, tree.root_node(), src.as_bytes());
-
-        while let Some(m) = query_matches.next() {
-            let node = m.nodes_for_capture_index(0).next().unwrap();
-            if node.byte_range().is_empty() {
-                continue;
-            }
-
-            let mut parser = ts::Parser::new();
-            parser
-                .set_language(&subconfig.parser.language)
-                .expect("Incompatible tree-sitter version");
-            parser
-                .set_included_ranges(&[node.range()])
-                .expect("Incompatible tree-sitter version");
-
-            let tree = parser.parse(src, None).unwrap();
-            let sub_highlights = tree_highlights(&tree, src, subconfig)?;
-
-            subtrees.insert(node.id(), (tree, subconfig.parser, sub_highlights));
-        }
-    }
-
-    Ok(subtrees)
-}
-
-/// Calculate which tree-sitter node IDs should have which syntax
-/// highlighting.
-fn tree_highlights(
-    tree: &tree_sitter::Tree,
-    src: &str,
-    config: &LanguageParams,
-) -> Result<HighlightedNodeIds, folds::Conflict> {
-    let mut keyword_ish_capture_ids: Vec<u32> = vec![];
-    let mut string_capture_ids = vec![];
-    let mut type_capture_ids = vec![];
-    let mut comment_capture_ids = vec![];
-
-    // Query names are often written with namespacing, so
-    // highlights.scm might contain @constant or the more specific
-    // @constant.builtin.
-    //
-    // We support e.g. arbitrary @constant.foo so we get the benefit
-    // of all the relevant highlighting queries.
-    let cn = config.parser.highlight_query.capture_names();
-    for (idx, name) in cn.iter().enumerate() {
-        let name = *name;
-        if name == "type"
-            || name.starts_with("type.")
-            || name.starts_with("storage.type.")
-            || name.starts_with("keyword.type.")
-            || name == "tag"
-            || name == "constructor"
-        {
-            // TODO: this doesn't capture (type_ref) in Elm as that
-            // applies to the parent node.
-            type_capture_ids.push(idx as u32);
-        } else if name == "keyword"
+pub(crate) fn record_highlight_name(
+    name: &str,
+    node_id: usize,
+    comment_ids: &mut DftHashSet<usize>,
+    keyword_ids: &mut DftHashSet<usize>,
+    string_ids: &mut DftHashSet<usize>,
+    type_ids: &mut DftHashSet<usize>,
+) {
+    let is_comment = name == "comment" || name.starts_with("comment.");
+    let is_type = name == "type"
+        || name.starts_with("type.")
+        || name.starts_with("storage.type.")
+        || name.starts_with("keyword.type.")
+        || name == "tag"
+        || name == "constructor"
+        || name == "label";
+    let is_keyword = !is_type
+        && (name == "keyword"
             || name.starts_with("keyword.")
             || name == "constant"
             || name.starts_with("constant.")
@@ -1405,136 +873,28 @@ fn tree_highlights(
             || name == "conditional"
             || name == "boolean"
             || name == "exception"
-            || name == "include"
-        {
-            keyword_ish_capture_ids.push(idx as u32);
-        }
+            || name == "include");
+    let is_string = name == "string"
+        || name.starts_with("string.")
+        || name == "character"
+        || name.starts_with("character.");
 
-        if name == "string"
-            || name.starts_with("string.")
-            || name == "character"
-            || name.starts_with("character.")
-        {
-            string_capture_ids.push(idx as u32);
-        }
-
-        // Rust uses 'label' for lifetimes, and highglighting
-        // lifetimes consistently with types seems reasonable.
-        if name == "label" {
-            type_capture_ids.push(idx as u32);
-        }
-
-        if name == "comment" || name.starts_with("comment.") {
-            comment_capture_ids.push(idx as u32);
-        }
-    }
-
-    let mut qc = ts::QueryCursor::new();
-    let mut q_matches = qc.matches(
-        &config.parser.highlight_query,
-        tree.root_node(),
-        src.as_bytes(),
-    );
-
-    let mut comment_ids = DftHashSet::default();
-    let mut keyword_ids = DftHashSet::default();
-    let mut string_ids = DftHashSet::default();
-    let mut type_ids = DftHashSet::default();
-
-    while let Some(m) = q_matches.next() {
-        for c in m.captures {
-            if comment_capture_ids.contains(&c.index) {
-                comment_ids.insert(c.node.id());
-            } else if keyword_ish_capture_ids.contains(&c.index) {
-                keyword_ids.insert(c.node.id());
-            } else if string_capture_ids.contains(&c.index) {
-                string_ids.insert(c.node.id());
-            } else if type_capture_ids.contains(&c.index) {
-                type_ids.insert(c.node.id());
-            }
-        }
-    }
-
-    Ok(HighlightedNodeIds {
-        fold_kinds: folds::classify(tree, src, Some(&config.query))?,
-        comment_ids,
-        keyword_ids,
-        string_ids,
-        type_ids,
-    })
-}
-
-/// Every highlight capture in a parsed side as byte intervals with the
-/// capture name from the language's highlights query. Intervals may nest;
-/// the caller decides precedence.
-pub(crate) fn highlight_captures(
-    tree: &tree_sitter::Tree,
-    src: &str,
-    config: &'static TreeSitterConfig,
-) -> Vec<Highlight> {
-    let names = config.highlight_query.capture_names();
-    let mut cursor = ts::QueryCursor::new();
-    let mut matches = cursor.matches(&config.highlight_query, tree.root_node(), src.as_bytes());
-    let mut captures = Vec::new();
-    while let Some(matched) = matches.next() {
-        for capture in matched.captures {
-            let node = capture.node;
-            if node.start_byte() < node.end_byte() {
-                captures.push((
-                    node.start_byte(),
-                    node.end_byte(),
-                    names[capture.index as usize],
-                ));
-            }
-        }
-    }
-    captures
-}
-
-pub fn print_tree(src: &str, tree: &tree_sitter::Tree) {
-    let mut cursor = tree.walk();
-    print_cursor(src, &mut cursor, 0);
-}
-
-fn print_cursor(src: &str, cursor: &mut ts::TreeCursor, depth: usize) {
-    loop {
-        let node = cursor.node();
-
-        let formatted_node = format!(
-            "{} {} - {}",
-            node.kind().replace('\n', "\\n"),
-            node.start_position(),
-            node.end_position()
-        );
-
-        if node.child_count() == 0 {
-            let node_src = &src[node.start_byte()..node.end_byte()];
-            println!("{}{} {:?}", "  ".repeat(depth), formatted_node, node_src);
-        } else {
-            println!("{}{}", "  ".repeat(depth), formatted_node,);
-        }
-
-        if cursor.goto_first_child() {
-            print_cursor(src, cursor, depth + 1);
-            cursor.goto_parent();
-        }
-
-        if !cursor.goto_next_sibling() {
-            break;
-        }
+    if is_comment {
+        comment_ids.insert(node_id);
+    } else if is_keyword {
+        keyword_ids.insert(node_id);
+    } else if is_string {
+        string_ids.insert(node_id);
+    } else if is_type {
+        type_ids.insert(node_id);
     }
 }
 
-pub(crate) fn comment_positions(
-    tree: &tree_sitter::Tree,
-    src: &str,
-    config: &LanguageParams,
-) -> Vec<MatchedPos> {
+pub(crate) fn comment_positions<F: ParsedFile>(parsed: &F, src: &str) -> Vec<MatchedPos> {
     let arena = Arena::new();
     let ignore_comments = false;
 
-    // The caller already converted this tree, so its queries did not conflict.
-    let (nodes, _errors) = to_syntax(tree, src, &arena, config, ignore_comments)
+    let (nodes, _errors) = to_syntax(parsed, src, &arena, ignore_comments)
         .expect("a tree that converted once converts again");
     let positions = syntax::comment_positions(&nodes);
 
@@ -1580,47 +940,32 @@ pub(crate) struct ParseErrors {
 
 impl ParseErrors {
     /// Record an error node, remembering the position of the first one.
-    fn record(&mut self, node: &ts::Node) {
+    fn record<'t, N: SyntaxNode<'t>>(&mut self, node: &N) {
         self.count += 1;
         if self.first_pos.is_none() {
-            let pos = node.start_position();
-            self.first_pos = Some(((pos.row as u32).into(), pos.column));
+            self.first_pos = Some((node.start_row().into(), node.start_col()));
         }
     }
 }
 
-pub(crate) fn to_syntax_with_limit<'a>(
+pub(crate) fn to_syntax_with_limit<'a, F: ParsedFile>(
     lhs_src: &str,
     rhs_src: &str,
-    lhs_tree: &tree_sitter::Tree,
-    rhs_tree: &tree_sitter::Tree,
+    lhs_parsed: &F,
+    rhs_parsed: &F,
     arena: &'a Arena<Syntax<'a>>,
-    config: &LanguageParams,
     diff_options: &DiffOptions,
 ) -> Result<(Vec<&'a Syntax<'a>>, Vec<&'a Syntax<'a>>), ToSyntaxError> {
-    let (lhs_nodes, lhs_errors) = to_syntax(
-        lhs_tree,
-        lhs_src,
-        arena,
-        config,
-        diff_options.ignore_comments,
-    )
-    .map_err(|conflict| ToSyntaxError::QueryConflict(conflict, Side::Left))?;
-    let (rhs_nodes, rhs_errors) = to_syntax(
-        rhs_tree,
-        rhs_src,
-        arena,
-        config,
-        diff_options.ignore_comments,
-    )
-    .map_err(|conflict| ToSyntaxError::QueryConflict(conflict, Side::Right))?;
+    let (lhs_nodes, lhs_errors) =
+        to_syntax(lhs_parsed, lhs_src, arena, diff_options.ignore_comments)
+            .map_err(|conflict| ToSyntaxError::QueryConflict(conflict, Side::Left))?;
+    let (rhs_nodes, rhs_errors) =
+        to_syntax(rhs_parsed, rhs_src, arena, diff_options.ignore_comments)
+            .map_err(|conflict| ToSyntaxError::QueryConflict(conflict, Side::Right))?;
     syntax::init_all_info(&lhs_nodes, &rhs_nodes);
 
     let error_count = lhs_errors.count + rhs_errors.count;
     if error_count > diff_options.parse_error_limit {
-        // Prefer the right-hand side, since that's the file named in
-        // the header, and only fall back to the left-hand side when the
-        // right has no parse errors.
         let first_error_pos = match (rhs_errors.first_pos, lhs_errors.first_pos) {
             (Some((line, column)), _) => Some((line, column, Side::Right)),
             (None, Some((line, column))) => Some((line, column, Side::Left)),
@@ -1637,28 +982,26 @@ pub(crate) fn to_syntax_with_limit<'a>(
     Ok((lhs_nodes, rhs_nodes))
 }
 
-pub(crate) fn to_syntax<'a>(
-    tree: &tree_sitter::Tree,
+pub(crate) fn to_syntax<'a, F: ParsedFile>(
+    parsed: &F,
     src: &str,
     arena: &'a Arena<Syntax<'a>>,
-    config: &LanguageParams,
     ignore_comments: bool,
 ) -> Result<(Vec<&'a Syntax<'a>>, ParseErrors), folds::Conflict> {
-    // Don't return anything on an empty input. Most parsers return a
-    // zero-width top-level AST node on empty files, which is
-    // confusing and not useful for diffing.
-    if src.trim().is_empty() {
+    if src.trim().is_empty() || parsed.tree().is_empty() {
         return Ok((vec![], ParseErrors::default()));
     }
 
-    let highlights = tree_highlights(tree, src, config)?;
-
-    // Parse sub-languages, if any, which will be used both for
-    // highlighting and for more precise Syntax nodes where applicable.
-    let subtrees = parse_subtrees(src, config, tree)?;
+    let highlights = parsed.highlighted_node_ids(src)?;
+    let subtrees_owned = parsed.subtrees(src)?;
+    let subtrees: DftHashMap<usize, (&F::Tree, &'static TreeSitterConfig, HighlightedNodeIds)> =
+        subtrees_owned
+            .iter()
+            .map(|(id, t, cfg, hl)| (*id, (t, *cfg, hl.clone())))
+            .collect();
 
     let nl_pos = LinePositions::from(src);
-    let mut cursor = tree.walk();
+    let mut cursor = parsed.tree().walk();
 
     let mut errors = ParseErrors::default();
     let root_node = cursor.node();
@@ -1666,9 +1009,9 @@ pub(crate) fn to_syntax<'a>(
         errors.record(&root_node);
     }
 
-    // The tree always has a single root, whereas we want nodes for
-    // each top level syntax item.
-    cursor.goto_first_child();
+    if !cursor.goto_first_child() {
+        return Ok((vec![], errors));
+    }
 
     let nodes = all_syntaxes_from_cursor(
         arena,
@@ -1676,7 +1019,7 @@ pub(crate) fn to_syntax<'a>(
         &nl_pos,
         &mut cursor,
         &mut errors,
-        config.parser,
+        parsed.config(),
         &highlights,
         &subtrees,
         ignore_comments,
@@ -1684,19 +1027,7 @@ pub(crate) fn to_syntax<'a>(
     Ok((nodes, errors))
 }
 
-/// Parse `src` with tree-sitter and convert to difftastic Syntax.
-pub fn parse<'a>(
-    arena: &'a Arena<Syntax<'a>>,
-    src: &str,
-    config: &LanguageParams,
-    ignore_comments: bool,
-) -> Result<Vec<&'a Syntax<'a>>, folds::Conflict> {
-    let tree = to_tree(src, config.parser);
-    let (nodes, _errors) = to_syntax(&tree, src, arena, config, ignore_comments)?;
-    Ok(nodes)
-}
-
-fn child_tokens<'a>(src: &'a str, cursor: &mut ts::TreeCursor) -> Vec<Option<&'a str>> {
+fn child_tokens<'a, 't, C: SyntaxCursor<'t>>(src: &'a str, cursor: &mut C) -> Vec<Option<&'a str>> {
     let mut tokens = vec![];
 
     cursor.goto_first_child();
@@ -1722,9 +1053,9 @@ fn child_tokens<'a>(src: &'a str, cursor: &mut ts::TreeCursor) -> Vec<Option<&'a
 
 /// Are any of the children of the node at `cursor` delimiters? Return
 /// their indexes if so.
-fn find_delim_positions(
+fn find_delim_positions<'t, C: SyntaxCursor<'t>>(
     src: &str,
-    cursor: &mut ts::TreeCursor,
+    cursor: &mut C,
     lang_delims: &[(&str, &str)],
 ) -> Option<(usize, usize)> {
     let tokens = child_tokens(src, cursor);
@@ -1744,35 +1075,28 @@ fn find_delim_positions(
     None
 }
 
-#[derive(Debug)]
-pub(crate) struct HighlightedNodeIds {
-    fold_kinds: DftHashMap<usize, FoldMetadata>,
-    keyword_ids: DftHashSet<usize>,
-    comment_ids: DftHashSet<usize>,
-    string_ids: DftHashSet<usize>,
-    type_ids: DftHashSet<usize>,
+#[derive(Debug, Clone)]
+pub struct HighlightedNodeIds {
+    pub(crate) fold_kinds: DftHashMap<usize, FoldMetadata>,
+    pub(crate) keyword_ids: DftHashSet<usize>,
+    pub(crate) comment_ids: DftHashSet<usize>,
+    pub(crate) string_ids: DftHashSet<usize>,
+    pub(crate) type_ids: DftHashSet<usize>,
 }
 
 /// Convert all the tree-sitter nodes at this level to difftastic
 /// syntax nodes.
 ///
 /// `cursor` should be pointing at the first tree-sitter node in a level.
-fn all_syntaxes_from_cursor<'a>(
+fn all_syntaxes_from_cursor<'a, 't, T: SyntaxTree>(
     arena: &'a Arena<Syntax<'a>>,
     src: &str,
     nl_pos: &LinePositions,
-    cursor: &mut ts::TreeCursor,
+    cursor: &mut T::Cursor<'t>,
     errors: &mut ParseErrors,
     config: &TreeSitterConfig,
     highlights: &HighlightedNodeIds,
-    subtrees: &DftHashMap<
-        usize,
-        (
-            tree_sitter::Tree,
-            &'static TreeSitterConfig,
-            HighlightedNodeIds,
-        ),
-    >,
+    subtrees: &DftHashMap<usize, (&T, &'static TreeSitterConfig, HighlightedNodeIds)>,
     ignore_comments: bool,
 ) -> Vec<&'a Syntax<'a>> {
     let mut nodes: Vec<&Syntax> = vec![];
@@ -1800,22 +1124,15 @@ fn all_syntaxes_from_cursor<'a>(
 
 /// Convert the tree-sitter node at `cursor` to a difftastic syntax
 /// node.
-fn syntax_from_cursor<'a>(
+fn syntax_from_cursor<'a, 't, T: SyntaxTree>(
     arena: &'a Arena<Syntax<'a>>,
     src: &str,
     nl_pos: &LinePositions,
-    cursor: &mut ts::TreeCursor,
+    cursor: &mut T::Cursor<'t>,
     errors: &mut ParseErrors,
     config: &TreeSitterConfig,
     highlights: &HighlightedNodeIds,
-    subtrees: &DftHashMap<
-        usize,
-        (
-            tree_sitter::Tree,
-            &'static TreeSitterConfig,
-            HighlightedNodeIds,
-        ),
-    >,
+    subtrees: &DftHashMap<usize, (&T, &'static TreeSitterConfig, HighlightedNodeIds)>,
     ignore_comments: bool,
 ) -> Option<&'a Syntax<'a>> {
     let node = cursor.node();
@@ -1823,7 +1140,7 @@ fn syntax_from_cursor<'a>(
     // See if we should go into a sub-document instead (e.g. embedded JavaScript in HTML).
     if let Some((subtree, subconfig, subhighlights)) = subtrees.get(&node.id()) {
         let mut sub_cursor = subtree.walk();
-        return syntax_from_cursor(
+        return syntax_from_cursor::<T>(
             arena,
             src,
             nl_pos,
@@ -1873,9 +1190,9 @@ fn syntax_from_cursor<'a>(
 
 /// Does `node` match the ignorable trailing tokens configuration for
 /// this language?
-fn can_ignore_last_child(
+fn can_ignore_last_child<'t, N: SyntaxNode<'t>>(
     config: &TreeSitterConfig,
-    node: &ts::Node<'_>,
+    node: &N,
     children: &[&Syntax<'_>],
 ) -> bool {
     for (node_kind, token_str) in &config.ignore_trailing_tokens {
@@ -1895,22 +1212,15 @@ fn can_ignore_last_child(
 
 /// Convert the tree-sitter node at `cursor` to a difftastic list
 /// node.
-fn list_from_cursor<'a>(
+fn list_from_cursor<'a, 't, T: SyntaxTree>(
     arena: &'a Arena<Syntax<'a>>,
     src: &str,
     nl_pos: &LinePositions,
-    cursor: &mut ts::TreeCursor,
+    cursor: &mut T::Cursor<'t>,
     errors: &mut ParseErrors,
     config: &TreeSitterConfig,
     highlights: &HighlightedNodeIds,
-    subtrees: &DftHashMap<
-        usize,
-        (
-            tree_sitter::Tree,
-            &'static TreeSitterConfig,
-            HighlightedNodeIds,
-        ),
-    >,
+    subtrees: &DftHashMap<usize, (&T, &'static TreeSitterConfig, HighlightedNodeIds)>,
     ignore_comments: bool,
 ) -> &'a Syntax<'a> {
     let list_root_node = cursor.node();
@@ -2059,11 +1369,11 @@ fn list_from_cursor<'a>(
 }
 
 /// Convert the tree-sitter node at `cursor` to a difftastic atom.
-fn atom_from_cursor<'a>(
+fn atom_from_cursor<'a, 't, C: SyntaxCursor<'t>>(
     arena: &'a Arena<Syntax<'a>>,
     src: &str,
     nl_pos: &LinePositions,
-    cursor: &mut ts::TreeCursor,
+    cursor: &mut C,
     highlights: &HighlightedNodeIds,
     ignore_comments: bool,
 ) -> Option<&'a Syntax<'a>> {

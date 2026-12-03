@@ -1,5 +1,6 @@
 //! Data types summarising the result of diffing content.
 
+use std::borrow::Cow;
 use std::fmt::Display;
 
 use crate::parse::folds::Fold;
@@ -53,7 +54,7 @@ impl Display for FileFormat {
 
 /// A highlight capture: a byte interval and its capture name, such as
 /// `keyword.return`.
-pub type Highlight = (usize, usize, &'static str);
+pub type Highlight = (usize, usize, Cow<'static, str>);
 
 #[derive(Debug)]
 pub struct DiffResult {

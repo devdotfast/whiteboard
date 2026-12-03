@@ -141,10 +141,13 @@ fn fallback_code(cause: FallbackCause) -> &'static str {
 /// Highlight spans for one side, per line, sorted, non-overlapping. Where
 /// captures nest the innermost wins.
 fn syntax_spans(src: &str, highlights: &[Highlight]) -> Vec<SyntaxSpan> {
-    let mut captures = highlights.to_vec();
+    let mut captures: Vec<(usize, usize, &str)> = highlights
+        .iter()
+        .map(|(start, end, name)| (*start, *end, name.as_ref()))
+        .collect();
     // Paint larger captures first so smaller (inner) ones overwrite them.
     captures.sort_by_key(|(start, end, _)| std::cmp::Reverse(end - start));
-    let mut owner: Vec<Option<&'static str>> = vec![None; src.len()];
+    let mut owner: Vec<Option<&str>> = vec![None; src.len()];
     for (start, end, name) in captures {
         for slot in &mut owner[start..end] {
             *slot = Some(name);
@@ -154,7 +157,7 @@ fn syntax_spans(src: &str, highlights: &[Highlight]) -> Vec<SyntaxSpan> {
     let mut line_start = 0;
     for (line, text) in src.split_inclusive('\n').enumerate() {
         let content_len = text.trim_end_matches('\n').len();
-        let mut run: Option<(usize, &'static str)> = None;
+        let mut run: Option<(usize, &str)> = None;
         for column in 0..=content_len {
             let current = (column < content_len)
                 .then(|| owner[line_start + column])
@@ -748,9 +751,15 @@ mod tests {
 
     /// `graph_limit: 1` forces the text-diff fallback for any real change.
     fn project_with(path: &str, lhs: &str, rhs: &str, options: DiffOptions) -> Diff {
-        let result =
-            DiffResult::from_sources_with_options(path, lhs, rhs, &body_params(), &options)
-                .unwrap();
+        let params = body_params();
+        let result = DiffResult::from_sources_with_options(
+            path,
+            lhs,
+            rhs,
+            &crate::parse::native::NativeParser(&params),
+            &options,
+        )
+        .unwrap();
         diff(
             &result,
             Inputs {
@@ -1018,11 +1027,12 @@ mod tests {
 
     #[test]
     fn structural_folds_pair_exactly_as_the_matcher_recorded() {
+        let params = body_params();
         let result = DiffResult::from_sources_with_options(
             "a.rs",
             RUST_LHS,
             RUST_RHS,
-            &body_params(),
+            &crate::parse::native::NativeParser(&params),
             &DiffOptions::default(),
         )
         .unwrap();
