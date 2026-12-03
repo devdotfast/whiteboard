@@ -8,6 +8,9 @@ use diffr_core::config::{Config, Params};
 use diffr_core::engine::DiffError;
 use diffr_core::options::DiffOptions;
 use diffr_core::pairing::Pairing;
+use diffr_core::parse::guess_language::{guess, Language};
+use diffr_core::parse::tree::ParsedSide;
+use diffr_core::parse::tree_sitter_parser;
 use diffr_core::plugin::walk::prepare_for_shape;
 use diffr_core::plugin::MutationFailed;
 use diffr_core::present::present;
@@ -42,6 +45,9 @@ struct Side {
     /// The file's text; absent before it is fetched.
     #[serde(default)]
     text: Option<String>,
+    /// Externally parsed syntax tree and query captures (e.g. from `web-tree-sitter`).
+    #[serde(default)]
+    parsed: Option<ParsedSide>,
 }
 
 /// 0-based half-open line ranges to highlight on each side of a file.
@@ -235,6 +241,100 @@ pub fn shape_json(
     })?)
 }
 
+#[derive(Serialize)]
+struct FoldQuerySpec<'a> {
+    name: &'a str,
+    text: &'a str,
+}
+
+#[derive(Serialize)]
+struct SubLanguageQuerySpec<'a> {
+    query: &'a str,
+    language: String,
+    grammar: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LanguageQuerySpec<'a> {
+    language: String,
+    grammar: &'static str,
+    highlight_query: &'a str,
+    fold_queries: Vec<FoldQuerySpec<'a>>,
+    sub_languages: Vec<SubLanguageQuerySpec<'a>>,
+}
+
+/// Grammar artifact stem matching `diffr-grammars/build.rs`.
+fn grammar_symbol(language: Language) -> &'static str {
+    use Language::*;
+    match language {
+        Ada => "tree_sitter_ada",
+        Apex => "tree_sitter_apex",
+        Asm => "tree_sitter_asm",
+        Bash => "tree_sitter_bash",
+        C => "tree_sitter_c",
+        CPlusPlus => "tree_sitter_cpp",
+        Clojure => "tree_sitter_clojure_orchard",
+        CMake => "tree_sitter_cmake",
+        CommonLisp => "tree_sitter_commonlisp",
+        CSharp => "tree_sitter_c_sharp",
+        Css => "tree_sitter_css",
+        Dart => "tree_sitter_dart_orchard",
+        DeviceTree => "tree_sitter_devicetree",
+        Dockerfile => "tree_sitter_containerfile",
+        Elixir => "tree_sitter_elixir",
+        Elm => "tree_sitter_elm",
+        EmacsLisp => "tree_sitter_elisp",
+        Erlang => "tree_sitter_erlang",
+        Fish => "tree_sitter_fish",
+        FSharp => "tree_sitter_fsharp",
+        Fortran => "tree_sitter_fortran",
+        Gleam => "tree_sitter_gleam",
+        Go => "tree_sitter_go",
+        Haskell => "tree_sitter_haskell",
+        Hcl => "tree_sitter_hcl",
+        Html => "tree_sitter_html",
+        Janet => "tree_sitter_janet_simple",
+        Java => "tree_sitter_java_orchard",
+        JavaScript | JavascriptJsx => "tree_sitter_javascript",
+        Json => "tree_sitter_json",
+        Julia => "tree_sitter_julia",
+        Kotlin => "tree_sitter_kotlin",
+        LaTeX => "tree_sitter_latex",
+        Lua => "tree_sitter_lua",
+        Make => "tree_sitter_make",
+        Newick => "tree_sitter_newick",
+        Nix => "tree_sitter_nix",
+        ObjC => "tree_sitter_objc",
+        OCaml => "tree_sitter_ocaml",
+        OCamlInterface => "tree_sitter_ocaml_interface",
+        Pascal => "tree_sitter_pascal",
+        Perl => "tree_sitter_perl",
+        Php => "tree_sitter_php",
+        Proto => "tree_sitter_proto",
+        Python => "tree_sitter_python",
+        Qml => "tree_sitter_qmljs",
+        R => "tree_sitter_r",
+        Racket => "tree_sitter_racket",
+        Ruby => "tree_sitter_ruby",
+        Rust => "tree_sitter_rust_orchard",
+        Scala => "tree_sitter_scala",
+        Scheme => "tree_sitter_scheme",
+        Smali => "tree_sitter_smali",
+        Solidity => "tree_sitter_solidity",
+        Sql => "tree_sitter_sql",
+        Swift => "tree_sitter_swift",
+        Toml => "tree_sitter_toml",
+        TypeScript => "tree_sitter_typescript",
+        TypeScriptTsx => "tree_sitter_tsx_diffr",
+        Xml => "tree_sitter_xml",
+        Yaml => "tree_sitter_yaml",
+        Verilog => "tree_sitter_verilog",
+        Vhdl => "tree_sitter_vhdl",
+        Zig => "tree_sitter_zig",
+    }
+}
+
 #[wasm_bindgen]
 impl Differ {
     /// A differ for `config`, the text of a `config.toml`, or the bundled
@@ -269,6 +369,15 @@ impl Differ {
         self.preview_json(requests).map_err(js_error)
     }
 
+    /// Identify a file's language and return the raw `.scm` highlight, fold,
+    /// and sub-language queries so `web-tree-sitter` in JS can parse it without
+    /// duplicating language detection or query files. Returns `"null"` for
+    /// unsupported languages.
+    #[wasm_bindgen(js_name = languageSpec)]
+    pub fn language_spec(&self, path: &str, sample: &str) -> Result<String, JsError> {
+        self.language_spec_json(path, sample).map_err(js_error)
+    }
+
     /// Diff one changed file. `request` is JSON:
     /// `{"status": "modified", "lhs": {"path", "oid", "mode", "text"}, "rhs": {...}}`,
     /// with `lhs` absent for an added file and `rhs` for a deleted one, an
@@ -286,6 +395,40 @@ impl Differ {
     /// Construct a `Differ` with the bundled defaults, callable in native Rust tests.
     pub fn from_default_config() -> anyhow::Result<Self> {
         Self::from_config(None)
+    }
+
+    /// Plain-Rust counterpart of [`Differ::language_spec`].
+    pub fn language_spec_json(&self, path: &str, sample: &str) -> anyhow::Result<String> {
+        let Some(language) = guess(Path::new(path), sample, &[]) else {
+            return Ok("null".to_owned());
+        };
+        let spec = tree_sitter_parser::from_language(language);
+        let fold_queries = self
+            .params
+            .language_query_sources(language)
+            .iter()
+            .map(|source| FoldQuerySpec {
+                name: &source.name,
+                text: &source.text,
+            })
+            .collect();
+        let sub_languages = spec
+            .sub_languages
+            .iter()
+            .map(|sub| SubLanguageQuerySpec {
+                query: sub.query,
+                language: format!("{:?}", sub.parse_as).to_lowercase(),
+                grammar: grammar_symbol(sub.parse_as),
+            })
+            .collect();
+        let payload = LanguageQuerySpec {
+            language: format!("{language:?}").to_lowercase(),
+            grammar: grammar_symbol(language),
+            highlight_query: &spec.highlight_query,
+            fold_queries,
+            sub_languages,
+        };
+        Ok(serde_json::to_string(&payload)?)
     }
 
     /// Plain-Rust counterpart of [`Differ::diff`], callable in native Rust tests.
@@ -343,6 +486,8 @@ impl Differ {
             &classified,
             text(&request.lhs),
             text(&request.rhs),
+            request.lhs.as_ref().and_then(|s| s.parsed.as_ref()),
+            request.rhs.as_ref().and_then(|s| s.parsed.as_ref()),
             request.syntax,
             request.highlights.as_ref(),
             request.context_lines,
@@ -382,6 +527,8 @@ impl Differ {
         classified: &Classified,
         before: &str,
         after: &str,
+        before_parsed: Option<&ParsedSide>,
+        after_parsed: Option<&ParsedSide>,
         syntax: bool,
         highlights: Option<&Highlights>,
         context_lines: Option<u32>,
@@ -418,13 +565,26 @@ impl Differ {
                 parse_unchanged: highlights.is_some(),
                 ..self.options.clone()
             };
-            DiffResult::from_sources_with_options(
-                path,
-                before,
-                after,
-                &diffr_core::parse::native::NativeParser(&self.params),
-                &options,
-            )?
+            let external = diffr_core::parse::tree::ExternalParser {
+                lhs: before_parsed,
+                rhs: after_parsed,
+            };
+            #[cfg(feature = "native-grammars")]
+            let diff_result = if before_parsed.is_some() || after_parsed.is_some() {
+                DiffResult::from_sources_with_options(path, before, after, &external, &options)?
+            } else {
+                DiffResult::from_sources_with_options(
+                    path,
+                    before,
+                    after,
+                    &diffr_core::parse::native::NativeParser(&self.params),
+                    &options,
+                )?
+            };
+            #[cfg(not(feature = "native-grammars"))]
+            let diff_result =
+                DiffResult::from_sources_with_options(path, before, after, &external, &options)?;
+            diff_result
         };
         let diff = project::diff(
             &result,
