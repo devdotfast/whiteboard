@@ -1,6 +1,6 @@
 //! Shared source-to-domain diff computation, independent of CLI and transport.
 use crate::config::ConfigError;
-#[cfg(test)]
+#[cfg(all(test, feature = "native-grammars"))]
 use crate::config::{body_params, Params};
 use crate::constants::Side;
 use crate::diff::changes::ChangeMap;
@@ -11,7 +11,7 @@ use crate::line_parser;
 use crate::options::DiffOptions;
 use crate::parse::folds;
 use crate::parse::guess_language::{guess, language_name, LanguageOverride};
-#[cfg(test)]
+#[cfg(all(test, feature = "native-grammars"))]
 use crate::parse::native::NativeParser;
 use crate::parse::syntax::{self, init_next_prev};
 use crate::parse::tree::{ParseProvider, ParsedFile};
@@ -93,15 +93,14 @@ impl From<QueryConflict> for DiffError {
     }
 }
 
+#[cfg(all(test, feature = "native-grammars"))]
 impl DiffResult {
-    #[cfg(test)]
     pub(crate) fn from_sources(path: &str, lhs: &str, rhs: &str) -> Self {
         Self::from_sources_with_params(path, lhs, rhs, &body_params())
     }
 
     /// A diff with the given parameters, for tests whose queries cannot
     /// conflict.
-    #[cfg(test)]
     pub(crate) fn from_sources_with_params(
         path: &str,
         lhs: &str,
@@ -112,7 +111,6 @@ impl DiffResult {
             .expect("the test's fold queries do not conflict")
     }
 
-    #[cfg(test)]
     pub(crate) fn try_from_sources_with_params(
         path: &str,
         lhs: &str,
@@ -127,7 +125,9 @@ impl DiffResult {
             &DiffOptions::default(),
         )
     }
+}
 
+impl DiffResult {
     pub fn from_sources_with_options(
         path: &str,
         lhs: &str,
@@ -435,4 +435,103 @@ pub fn diff_file_content(
         lhs_highlights,
         rhs_highlights,
     })
+}
+
+#[cfg(all(test, feature = "native-grammars"))]
+mod parity_tests {
+    use super::*;
+    use crate::pairing::Pairing;
+    use crate::parse::native;
+    use crate::protocol::{project, FileRef};
+
+    fn assert_parity(path: &str, lhs: &str, rhs: &str, options: &DiffOptions) {
+        let params = Params::default();
+        let native =
+            diff_file_content(&NativeParser(&params), path, lhs, rhs, options, &[]).unwrap();
+        let lang = guess(Path::new(path), if rhs.is_empty() { lhs } else { rhs }, &[]).unwrap();
+        let cfg = params.language(lang).unwrap();
+        let lhs_side = native::snapshot_parsed_side(&native::to_tree(lhs, cfg.parser), lhs, cfg);
+        let rhs_side = native::snapshot_parsed_side(&native::to_tree(rhs, cfg.parser), rhs, cfg);
+        let parsed = DiffResult::from_sources_with_options(
+            path,
+            lhs,
+            rhs,
+            &crate::parse::tree::ExternalParser {
+                lhs: Some(&lhs_side),
+                rhs: Some(&rhs_side),
+            },
+            options,
+        )
+        .unwrap();
+        let file = Pairing::Both {
+            lhs: FileRef {
+                path: path.to_owned(),
+                oid: String::new(),
+                mode: "100644".to_owned(),
+            },
+            rhs: FileRef {
+                path: path.to_owned(),
+                oid: String::new(),
+                mode: "100644".to_owned(),
+            },
+        };
+        let sizes = (lhs.len() as u64, rhs.len() as u64);
+        assert_eq!(
+            serde_json::to_value(project::diff(
+                &native,
+                project::Inputs { file: &file, sizes }
+            ))
+            .unwrap(),
+            serde_json::to_value(project::diff(
+                &parsed,
+                project::Inputs { file: &file, sizes }
+            ))
+            .unwrap(),
+            "parity mismatch for {path}"
+        );
+    }
+
+    #[test]
+    fn parsed_seam_matches_native_goldens_across_languages() {
+        let ts_before = "export function f(a: number) {\n  const x = a + 1;\n  return x * 2;\n}\n";
+        let ts_after =
+            "export function f(a: number, b: number) {\n  const x = a + b;\n  return x * 2;\n}\n";
+        assert_parity(
+            "src/a.ts",
+            ts_before,
+            ts_after,
+            &DiffOptions {
+                syntax: true,
+                ..DiffOptions::default()
+            },
+        );
+        assert_parity(
+            "src/unchanged.ts",
+            ts_before,
+            ts_before,
+            &DiffOptions {
+                syntax: true,
+                parse_unchanged: true,
+                ..DiffOptions::default()
+            },
+        );
+        assert_parity(
+            "app.py",
+            "def a(x):\n    return x + 1\n",
+            "def a(x, z):\n    return x + z\n",
+            &DiffOptions::default(),
+        );
+        assert_parity(
+            "lib.rs",
+            "fn add(a: i32) -> i32 {\n    a + 1\n}\n",
+            "fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n",
+            &DiffOptions::default(),
+        );
+        assert_parity(
+            "index.html",
+            "<style>.a { color: red; }</style><script>const x = 1;</script>\n",
+            "<style>.a { color: blue; }</style><script>const x = 2;</script>\n",
+            &DiffOptions::default(),
+        );
+    }
 }

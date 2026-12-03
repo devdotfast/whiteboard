@@ -14,6 +14,8 @@ use super::folds;
 use super::guess_language::Language;
 use super::query::node_range;
 use super::syntax::Syntax;
+#[cfg(test)]
+use super::tree::{FlatNode, FlatTree, HighlightCaptureInput, ParsedSide, ParsedSubtree, NO_NODE};
 use super::tree::{
     FoldCapture, FoldMatchInput, ParseProvider, ParsedFile, SyntaxCursor, SyntaxNode, SyntaxTree,
 };
@@ -438,5 +440,116 @@ fn print_cursor(src: &str, cursor: &mut ts::TreeCursor, depth: usize) {
         if !cursor.goto_next_sibling() {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+impl FlatTree {
+    pub(crate) fn from_ts_tree(tree: &ts::Tree) -> Self {
+        let mut nodes = Vec::new();
+        let mut cursor = tree.walk();
+        flatten_node(&mut cursor, NO_NODE, &mut nodes);
+        Self { nodes }
+    }
+}
+
+#[cfg(test)]
+fn flatten_node(cursor: &mut ts::TreeCursor<'_>, parent: u32, out: &mut Vec<FlatNode>) -> u32 {
+    let node = cursor.node();
+    let start = node.start_position();
+    let end = node.end_position();
+    let idx = out.len() as u32;
+    out.push(FlatNode {
+        id: node.id(),
+        kind: node.kind().to_owned(),
+        start_byte: node.start_byte(),
+        end_byte: node.end_byte(),
+        start_row: start.row as u32,
+        start_col: start.column,
+        end_row: end.row as u32,
+        end_col: end.column,
+        is_error: node.is_error(),
+        is_extra: node.is_extra(),
+        parent,
+        first_child: NO_NODE,
+        next_sibling: NO_NODE,
+        child_count: node.child_count() as u32,
+    });
+    if cursor.goto_first_child() {
+        let mut prev_sibling: Option<u32> = None;
+        loop {
+            let child_idx = flatten_node(cursor, idx, out);
+            if let Some(prev) = prev_sibling {
+                out[prev as usize].next_sibling = child_idx;
+            } else {
+                out[idx as usize].first_child = child_idx;
+            }
+            prev_sibling = Some(child_idx);
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+        cursor.goto_parent();
+    }
+    idx
+}
+
+#[cfg(test)]
+pub(crate) fn snapshot_parsed_side(
+    tree: &ts::Tree,
+    src: &str,
+    config: &LanguageParams,
+) -> ParsedSide {
+    let names = config.parser.highlight_query.capture_names();
+    let mut qc = ts::QueryCursor::new();
+    let mut matches = qc.matches(
+        &config.parser.highlight_query,
+        tree.root_node(),
+        src.as_bytes(),
+    );
+    let mut highlights = Vec::new();
+    while let Some(matched) = matches.next() {
+        for capture in matched.captures {
+            let node = capture.node;
+            highlights.push(HighlightCaptureInput {
+                node_id: node.id(),
+                start_byte: node.start_byte(),
+                end_byte: node.end_byte(),
+                name: names[capture.index as usize].to_owned(),
+            });
+        }
+    }
+    let fold_matches = collect_native_matches(tree, src, &config.query);
+    let mut subtrees = Vec::new();
+    for (language, subconfig) in config.sub_languages() {
+        let mut query_cursor = ts::QueryCursor::new();
+        let mut query_matches =
+            query_cursor.matches(&language.query, tree.root_node(), src.as_bytes());
+        while let Some(m) = query_matches.next() {
+            let node = m.nodes_for_capture_index(0).next().unwrap();
+            if node.byte_range().is_empty() {
+                continue;
+            }
+            let mut parser = ts::Parser::new();
+            parser
+                .set_language(&subconfig.parser.language)
+                .expect("Incompatible tree-sitter version");
+            parser
+                .set_included_ranges(&[node.range()])
+                .expect("Incompatible tree-sitter version");
+            let subtree = parser.parse(src, None).unwrap();
+            let sub_side = snapshot_parsed_side(&subtree, src, subconfig);
+            subtrees.push(ParsedSubtree {
+                node_id: node.id(),
+                language: format!("{:?}", language.parse_as).to_lowercase(),
+                side: sub_side,
+            });
+        }
+    }
+    ParsedSide {
+        tree: FlatTree::from_ts_tree(tree),
+        highlights,
+        fold_matches,
+        subtrees,
     }
 }
