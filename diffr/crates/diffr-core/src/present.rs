@@ -171,6 +171,7 @@ mod visible_tests {
                         end_column: 1,
                     })
                     .collect(),
+                highlighted: Vec::new(),
             },
         }
     }

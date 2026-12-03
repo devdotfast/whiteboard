@@ -82,6 +82,7 @@ interface types {
         /// lines up with this one.
         alignment-id: u32,
         changed: list<span>,
+        highlighted: list<span>,
     }
 
     /// A leaf tiles the file; a fold's range is the hull of its children.
@@ -176,6 +177,8 @@ interface host {
         leaves: func(side: side, start: u32, end: u32) -> list<u32>;
         /// Changed bytes or unpaired leaves on this region's own side.
         has-changes: func(id: u32) -> result<bool, move-error>;
+        /// Highlighted spans on this region's own side.
+        has-highlights: func(id: u32) -> result<bool, move-error>;
         /// Opposite-side aligned leaf; none for folds or unmatched leaves.
         paired-leaf: func(id: u32) -> result<option<u32>, move-error>;
         /// All members of the shared collapse state, including this region.

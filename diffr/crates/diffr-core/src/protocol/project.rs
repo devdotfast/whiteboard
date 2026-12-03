@@ -693,6 +693,7 @@ fn leaf_region(
             alignment_id,
             pair,
             changed,
+            highlighted: Vec::new(),
         },
     }
 }

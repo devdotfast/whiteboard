@@ -162,7 +162,35 @@ pub fn diff_file_content(
             Some(language) => FileFormat::SupportedLanguage(language),
             None => FileFormat::PlainText,
         };
+        let mut lhs_folds = Vec::new();
+        let mut rhs_folds = Vec::new();
         let (lhs_highlights, rhs_highlights) = match lang_config {
+            Some((_, lang_config))
+                if diff_options.parse_unchanged && diff_options.by_line.is_none() =>
+            {
+                let tree = tsp::to_tree(lhs_src, lang_config.parser);
+                let hl = if diff_options.syntax {
+                    highlights(&tree, &tree, lang_config.parser)
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+                let arena = Arena::new();
+                if let Ok((lhs, rhs)) = tsp::to_syntax_with_limit(
+                    lhs_src,
+                    rhs_src,
+                    &tree,
+                    &tree,
+                    &arena,
+                    lang_config,
+                    diff_options,
+                ) {
+                    let mut change_map = ChangeMap::default();
+                    unchanged::mark_unchanged(&lhs, &rhs, &mut change_map);
+                    let _ = syntax::change_positions(&lhs, &change_map, &mut lhs_folds);
+                    let _ = syntax::change_positions(&rhs, &change_map, &mut rhs_folds);
+                }
+                hl
+            }
             Some((_, lang_config)) if diff_options.syntax => {
                 let tree = tsp::to_tree(lhs_src, lang_config.parser);
                 highlights(&tree, &tree, lang_config.parser)
@@ -170,16 +198,16 @@ pub fn diff_file_content(
             _ => (Vec::new(), Vec::new()),
         };
 
-        // If the two files are byte-for-byte identical, return early
-        // rather than doing any more work.
+        // If the two files are byte-for-byte identical, skip graph diffing
+        // while keeping paired folds so shape plugins can frame highlights.
         return Ok(DiffResult {
             file_format,
             lhs_src: FileContent::Text(lhs_src.into()),
             rhs_src: FileContent::Text(rhs_src.into()),
             lhs_positions: vec![],
             rhs_positions: vec![],
-            lhs_folds: vec![],
-            rhs_folds: vec![],
+            lhs_folds,
+            rhs_folds,
             lhs_highlights,
             rhs_highlights,
         });
