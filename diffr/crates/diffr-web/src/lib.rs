@@ -9,8 +9,8 @@ use diffr_core::engine::DiffError;
 use diffr_core::options::DiffOptions;
 use diffr_core::pairing::Pairing;
 use diffr_core::parse::guess_language::{guess, Language};
-use diffr_core::parse::language_spec;
 use diffr_core::parse::tree::ParsedSide;
+use diffr_core::parse::tree_sitter_parser;
 use diffr_core::plugin::walk::prepare_for_shape;
 use diffr_core::plugin::MutationFailed;
 use diffr_core::present::present;
@@ -402,7 +402,7 @@ impl Differ {
         let Some(language) = guess(Path::new(path), sample, &[]) else {
             return Ok("null".to_owned());
         };
-        let spec = language_spec::from_language(language);
+        let spec = tree_sitter_parser::from_language(language);
         let fold_queries = self
             .params
             .language_query_sources(language)
@@ -416,7 +416,7 @@ impl Differ {
             .sub_languages
             .iter()
             .map(|sub| SubLanguageQuerySpec {
-                query: sub.query,
+                query: &sub.query.src,
                 language: format!("{:?}", sub.parse_as).to_lowercase(),
                 grammar: grammar_symbol(sub.parse_as),
             })
@@ -424,7 +424,7 @@ impl Differ {
         let payload = LanguageQuerySpec {
             language: format!("{language:?}").to_lowercase(),
             grammar: grammar_symbol(language),
-            highlight_query: &spec.highlight_query,
+            highlight_query: &spec.highlight_query.src,
             fold_queries,
             sub_languages,
         };
