@@ -94,6 +94,7 @@ fn entry() -> FileChange {
         },
         status: FileStatus::Modified,
         tags: vec![],
+        grammar: None,
     }
 }
 

@@ -133,6 +133,7 @@ fn entry(request: &Request) -> anyhow::Result<FileChange> {
         file,
         status: request.status,
         tags: Vec::new(),
+        grammar: None,
     })
 }
 
@@ -230,6 +231,7 @@ pub fn shape_json(
         file: file.clone(),
         status,
         tags: Vec::new(),
+        grammar: None,
     };
     let shaped = plugins::ready(present(None, diff, async |mut sides| {
         prepare_for_shape(&mut sides, &highlights.lhs, &highlights.rhs);

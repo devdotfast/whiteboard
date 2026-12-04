@@ -174,6 +174,11 @@ pub struct FileChange {
     /// deduplicated.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// The tree-sitter grammar of the file's language, by its symbol
+    /// (`tree_sitter_typescript`). Set in the start record only. Absent for
+    /// plain text, binary and unreadable files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grammar: Option<String>,
 }
 
 /// Git's change status.
@@ -611,6 +616,7 @@ mod tests {
                     },
                     status: FileStatus::Added,
                     tags: vec!["generated".to_owned()],
+                    grammar: Some("tree_sitter_json".to_owned()),
                 }],
             },
             example_file(),
@@ -755,8 +761,10 @@ mod tests {
             },
             status: FileStatus::Added,
             tags: Vec::new(),
+            grammar: None,
         };
         let line = serde_json::to_string(&untagged).unwrap();
         assert!(!line.contains("tags"), "{line}");
+        assert!(!line.contains("grammar"), "{line}");
     }
 }
