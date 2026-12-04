@@ -289,6 +289,11 @@ fn build_web(root: &Path, out_dir: &Path) -> Result<()> {
             .arg("target/wasm32-unknown-unknown/wasm-release/diffr_web.wasm"),
         "Running wasm-bindgen (install it with `cargo install wasm-bindgen-cli --version 0.2.129`)",
     )?;
+    // The bindings' client: loads grammars and parses with web-tree-sitter.
+    std::fs::copy(
+        root.join("crates/diffr-web/js/diffr-web.ts"),
+        out_dir.join("diffr-web.ts"),
+    )?;
     let wasm = out_dir.join("diffr_web_bg.wasm");
     if Command::new("wasm-opt")
         .arg("--version")
