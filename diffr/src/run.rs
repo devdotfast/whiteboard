@@ -349,6 +349,7 @@ fn wire_error(error: &anyhow::Error) -> Problem {
         match error {
             DiffError::Query(_) => "query_error",
             DiffError::Conflict(_) => "query_conflict",
+            DiffError::Unparsed { .. } => "unparsed",
         }
     } else if error.downcast_ref::<MutationFailed>().is_some() {
         "mutation_failed"

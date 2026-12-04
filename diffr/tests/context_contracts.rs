@@ -1,9 +1,11 @@
 //! Reviewed context contracts, using the real diff, context plugin and Rust printer.
 
 mod support;
-use diffr_core::parse::guess_language::Language;
+use diffr_core::parse::guess_language::{guess, Language};
+use diffr_core::parse::native::external_side;
 use diffr_core::protocol::{Diff, Event, Node, Outcome, Region};
 use std::collections::BTreeSet;
+use std::path::Path;
 use strum::IntoEnumIterator;
 use support::get_base_command;
 
@@ -154,10 +156,14 @@ fn pprint_highlighted(
     context_lines: u32,
 ) -> String {
     let differ = diffr_web::Differ::from_default_config().unwrap();
+    // The trees web-tree-sitter would send, as the browser's diffr-web gets them.
+    let params = diffr_core::config::Config::default().compile().unwrap();
+    let language = guess(Path::new(path), after, &[]).unwrap();
+    let tree = |src| external_side(&params, language, src).unwrap();
     let request = serde_json::json!({
         "status": "modified",
-        "lhs": { "path": format!("base/{path}"), "text": before },
-        "rhs": { "path": format!("head/{path}"), "text": after },
+        "lhs": { "path": format!("base/{path}"), "text": before, "parsed": tree(before) },
+        "rhs": { "path": format!("head/{path}"), "text": after, "parsed": tree(after) },
         "highlights": { "lhs": lhs_highlights, "rhs": rhs_highlights },
         "contextLines": context_lines,
     });
