@@ -153,6 +153,7 @@ impl FileChange {
                 FileStatus::Conflicted => protocol::FileStatus::Modified,
             },
             tags: self.tags.clone(),
+            grammar: None,
         }
     }
 }

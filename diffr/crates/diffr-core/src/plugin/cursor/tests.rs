@@ -47,6 +47,7 @@ fn entry(sides: Pairing<FileRef>) -> FileChange {
         file: sides,
         status: FileStatus::Modified,
         tags: vec![],
+        grammar: None,
     }
 }
 

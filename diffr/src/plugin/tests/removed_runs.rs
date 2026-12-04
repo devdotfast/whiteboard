@@ -71,6 +71,7 @@ fn deleted() -> FileChange {
         },
         status: FileStatus::Deleted,
         tags: vec![],
+        grammar: None,
     }
 }
 
