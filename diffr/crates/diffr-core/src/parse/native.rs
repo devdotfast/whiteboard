@@ -14,14 +14,14 @@ use super::folds;
 use super::guess_language::Language;
 use super::query::node_range;
 use super::syntax::Syntax;
-#[cfg(test)]
 use super::tree::{FlatNode, FlatTree, HighlightCaptureInput, ParsedSide, ParsedSubtree, NO_NODE};
 use super::tree::{
     FoldCapture, FoldMatchInput, ParseProvider, ParsedFile, SyntaxCursor, SyntaxNode, SyntaxTree,
 };
 use super::tree_sitter_parser::{self, HighlightedNodeIds, TreeSitterConfig};
-use crate::config::{ConfigError, LanguageParams, Params};
+use crate::config::{LanguageParams, Params};
 use crate::constants::Side;
+use crate::engine::DiffError;
 use crate::hash::{DftHashMap, DftHashSet};
 use crate::summary::Highlight;
 
@@ -391,10 +391,10 @@ impl<'a> ParseProvider for NativeParser<'a> {
         language: Language,
         _side: Side,
         src: &str,
-    ) -> Result<Option<Self::File<'_>>, ConfigError> {
+    ) -> Result<Self::File<'_>, DiffError> {
         let config = Arc::clone(self.0.language(language)?);
         let tree = to_tree(src, config.parser);
-        Ok(Some(NativeParsedFile { tree, config }))
+        Ok(NativeParsedFile { tree, config })
     }
 }
 
@@ -443,7 +443,6 @@ fn print_cursor(src: &str, cursor: &mut ts::TreeCursor, depth: usize) {
     }
 }
 
-#[cfg(test)]
 impl FlatTree {
     pub(crate) fn from_ts_tree(tree: &ts::Tree) -> Self {
         let mut nodes = Vec::new();
@@ -453,7 +452,6 @@ impl FlatTree {
     }
 }
 
-#[cfg(test)]
 fn flatten_node(cursor: &mut ts::TreeCursor<'_>, parent: u32, out: &mut Vec<FlatNode>) -> u32 {
     let node = cursor.node();
     let start = node.start_position();
@@ -494,7 +492,20 @@ fn flatten_node(cursor: &mut ts::TreeCursor<'_>, parent: u32, out: &mut Vec<Flat
     idx
 }
 
-#[cfg(test)]
+/// The tree `web-tree-sitter` gives diffr-web for `src`, built natively.
+pub fn external_side(
+    params: &Params,
+    language: Language,
+    src: &str,
+) -> Result<ParsedSide, DiffError> {
+    let config = params.language(language)?;
+    Ok(snapshot_parsed_side(
+        &to_tree(src, config.parser),
+        src,
+        config,
+    ))
+}
+
 pub(crate) fn snapshot_parsed_side(
     tree: &ts::Tree,
     src: &str,

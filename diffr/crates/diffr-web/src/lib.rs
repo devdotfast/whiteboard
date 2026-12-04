@@ -143,6 +143,7 @@ fn problem(error: &anyhow::Error) -> Problem {
         match error {
             DiffError::Query(_) => "query_error",
             DiffError::Conflict(_) => "query_conflict",
+            DiffError::Unparsed { .. } => "unparsed",
         }
     } else if error.downcast_ref::<MutationFailed>().is_some() {
         "mutation_failed"
@@ -543,13 +544,26 @@ impl Differ {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use diffr_core::parse::native::external_side;
     use serde_json::{json, Value};
 
     fn differ(config: Option<&str>) -> Differ {
         Differ::from_config(config).expect("the config loads")
     }
 
-    fn diff(differ: &Differ, request: Value) -> Value {
+    /// Diffs `request` with the trees web-tree-sitter would send for its sides.
+    fn diff(differ: &Differ, mut request: Value) -> Value {
+        for side in ["lhs", "rhs"] {
+            let Some(side) = request.get_mut(side) else {
+                continue;
+            };
+            let path = side["path"].as_str().unwrap().to_owned();
+            let text = side["text"].as_str().unwrap().to_owned();
+            if let Some(language) = guess(Path::new(&path), &text, &[]) {
+                let tree = external_side(&differ.params, language, &text).unwrap();
+                side["parsed"] = serde_json::to_value(tree).unwrap();
+            }
+        }
         serde_json::from_str(
             &differ
                 .diff_json(&request.to_string())
@@ -581,6 +595,18 @@ mod tests {
             .unwrap()
             .is_empty());
         assert_eq!(event["diff"]["stats"]["textual"]["added"], 2);
+    }
+
+    #[test]
+    fn a_parsed_language_without_its_trees_is_an_error() {
+        let request = json!({
+            "status": "modified",
+            "lhs": {"path": "src/a.ts", "text": "const a = 1;\n"},
+            "rhs": {"path": "src/a.ts", "text": "const a = 2;\n"},
+        });
+        let response: Value =
+            serde_json::from_str(&differ(None).diff_json(&request.to_string()).unwrap()).unwrap();
+        assert_eq!(response["event"]["error"]["code"], "unparsed", "{response}");
     }
 
     #[test]

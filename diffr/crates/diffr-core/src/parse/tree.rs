@@ -12,8 +12,8 @@ use strum::IntoEnumIterator as _;
 use super::folds;
 use super::guess_language::Language;
 use super::tree_sitter_parser::{self, HighlightedNodeIds, TreeSitterConfig};
-use crate::config::ConfigError;
 use crate::constants::Side;
+use crate::engine::DiffError;
 use crate::lines::{SourcePosition, SourceRange};
 use crate::summary::Highlight;
 
@@ -87,7 +87,7 @@ pub trait ParseProvider {
         language: Language,
         side: Side,
         src: &str,
-    ) -> Result<Option<Self::File<'_>>, ConfigError>;
+    ) -> Result<Self::File<'_>, DiffError>;
 }
 
 /// Sentinel index meaning "no node" in [`FlatNode`] links.
@@ -366,14 +366,15 @@ impl<'a> ParseProvider for ExternalParser<'a> {
         language: Language,
         side: Side,
         _src: &str,
-    ) -> Result<Option<Self::File<'_>>, ConfigError> {
+    ) -> Result<Self::File<'_>, DiffError> {
         let parsed = match side {
             Side::Left => self.lhs,
             Side::Right => self.rhs,
         };
-        Ok(parsed.map(|side| ExternalParsedFile {
+        let side = parsed.ok_or(DiffError::Unparsed { language, side })?;
+        Ok(ExternalParsedFile {
             side,
             config: tree_sitter_parser::from_language(language),
-        }))
+        })
     }
 }

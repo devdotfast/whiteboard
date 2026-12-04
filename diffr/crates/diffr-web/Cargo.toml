@@ -28,5 +28,9 @@ toml = { version = "0.8", default-features = false, features = ["display", "pars
 wasm-bindgen = "0.2.129"
 console_error_panic_hook = "0.1.7"
 
+[dev-dependencies]
+# Tests build the trees web-tree-sitter would send with the native parser.
+diffr-core = { path = "../diffr-core", features = ["native-grammars"] }
+
 [features]
 native-grammars = ["diffr-core/native-grammars"]
