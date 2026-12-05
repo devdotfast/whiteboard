@@ -35,6 +35,7 @@ fn leaf(id: u32, alignment: u32, start: u32, end: u32, changed: &[u32]) -> Regio
                     end_column: 1,
                 })
                 .collect(),
+            highlighted: vec![],
         },
     }
 }

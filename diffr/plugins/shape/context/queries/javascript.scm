@@ -13,7 +13,9 @@
 (statement_block
   [(function_declaration) (generator_function_declaration) (class_declaration)] @fold
   (#set! tag "context:scope"))
-((method_definition) @fold
+(class_body (method_definition) @fold
+  (#set! tag "context:scope"))
+(object (method_definition) @fold . ","? @fold
   (#set! tag "context:scope"))
 ((for_statement) @fold
   (#set! tag "context:scope"))
@@ -52,6 +54,13 @@
 
 ((arguments "(" @fold.open . (_) @fold.indent ")" @fold.close) @fold
   (#match? @fold "\\n") (#set! tag "context:body"))
+; A change inside a bracketed argument or value keeps the line its `{` or
+; `[` opens on and the line its `}` or `]` closes on.
+((arguments "(" @fold.open . (_) @fold.indent ")" @fold.close) @fold
+  (#match? @fold "\\n") (#set! tag "context:delimiters"))
+([
+  (object "{" @fold.open . (_) @fold.indent "}" @fold.close)
+  (array "[" @fold.open . (_) @fold.indent "]" @fold.close)] @fold (#set! tag "context:delimiters"))
 
 ([(export_statement)
   (new_expression) (function_expression) (throw_statement)] @fold

@@ -32,6 +32,7 @@ fn removed_leaf(id: u32, alignment: u32, start: u32, end: u32, changed: &[u32]) 
                     end_column: 4,
                 })
                 .collect(),
+            highlighted: vec![],
         },
     }
 }
