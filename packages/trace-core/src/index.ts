@@ -219,7 +219,7 @@ export {
   type TraceStorageKind,
 } from "./trace-storage/types";
 
-export { normalizeStoreOrigin } from "./store-origin";
+export { normalizeStoreOrigin, storeOriginKey } from "./store-origin";
 
 export { HOSTED_CAPTURE_SCOPE_DESCRIPTION } from "./trace-capture-scope";
 

@@ -12,6 +12,7 @@ import {
 import {
   DEFAULT_STORE_ORIGIN,
   clearStoreAuth,
+  normalizeStoreOrigin,
   type openUrlInBrowser,
   readStoreAuth,
   runStoreLogin,
@@ -295,19 +296,16 @@ export function mountSharingHost(
       );
     }
 
-    const parsed = parseShareLink(input.url);
+    const { capability, revision, ...link } = parseShareLink(input.url);
+    const origin = normalizeStoreOrigin(link.origin);
     const account = await readStoreAuth();
 
-    if (
-      parsed.origin !== DEFAULT_STORE_ORIGIN &&
-      parsed.origin !== account?.origin
-    )
+    if (origin !== DEFAULT_STORE_ORIGIN && origin !== account?.origin)
       throw new ReviewInputError(
         "This share uses an untrusted service. Sign in to that service before opening its links.",
         400,
       );
 
-    const { origin, capability, revision } = parsed;
     const key = shareKey(origin, capability);
     const client = new ShareClient(origin, undefined, options.fetch);
 

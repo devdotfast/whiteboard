@@ -30,7 +30,7 @@ const R = randomUUID();
 
 const capability = "a".repeat(43);
 
-const url = `https://app.dev.fast/s/${capability}`;
+const url = `https://app.whiteboard.build/s/${capability}`;
 
 const meta = {
   sender: { login: "sender" },
@@ -51,10 +51,12 @@ it("exposes the device URL and code while login is pending and allows retry afte
   let finish!: (code: number) => void;
   login.mockImplementation(async (options) => {
     options!.onDeviceCode!({
-      url: "https://app.dev.fast/device?user_code=ABCD",
+      url: "https://app.whiteboard.build/device?user_code=ABCD",
       userCode: "ABCD",
     });
-    await options!.openUrl!("https://app.dev.fast/device?user_code=ABCD");
+    await options!.openUrl!(
+      "https://app.whiteboard.build/device?user_code=ABCD",
+    );
 
     return new Promise<number>((resolve) => {
       finish = resolve;
@@ -68,14 +70,14 @@ it("exposes the device URL and code while login is pending and allows retry afte
         await (await api.request("/sharing/account")).json(),
       ).toMatchObject({
         pending: true,
-        url: "https://app.dev.fast/device?user_code=ABCD",
+        url: "https://app.whiteboard.build/device?user_code=ABCD",
         userCode: "ABCD",
       });
     });
     await api.request("/sharing/login", { method: "POST" });
     expect(login).toHaveBeenCalledTimes(1);
     expect(openUrl).toHaveBeenCalledWith(
-      "https://app.dev.fast/device?user_code=ABCD",
+      "https://app.whiteboard.build/device?user_code=ABCD",
     );
     finish(1);
     await vi.waitFor(async () =>
@@ -267,7 +269,7 @@ it("opens the newest copy when the share service cannot answer, else reports it 
 
 it("opens the copy a link prefers when the share service cannot answer", async () => {
   const { start, status, close, store } = await importer();
-  const key = shareKey("https://app.dev.fast", capability);
+  const key = shareKey("https://app.whiteboard.build", capability);
   const [older, newer] = [randomUUID(), randomUUID()];
 
   vi.spyOn(ShareClient.prototype, "shared").mockRejectedValue(
@@ -303,6 +305,38 @@ it("opens the copy a link prefers when the share service cannot answer", async (
   }
 });
 
+it("trusts links on the old and new service hosts and finds one copy from both", async () => {
+  const { start, status, close, store } = await importer();
+  const key = shareKey("https://app.dev.fast", capability);
+
+  expect(shareKey("https://app.whiteboard.build", capability)).toBe(key);
+
+  vi.spyOn(ShareClient.prototype, "shared").mockRejectedValue(
+    new Error("Share request failed (404)."),
+  );
+
+  try {
+    const { reviewId: copy } = await store.execute(
+      { operation: { type: "create", title: "Copy" } },
+      { document: [], shared: { key, revisionId: R } },
+      { kind: "person" },
+    );
+
+    for (const link of [url, `https://app.dev.fast/s/${capability}`]) {
+      const { reviewId: id } = await start(link);
+
+      await vi.waitFor(async () =>
+        expect(await status(id)).toMatchObject({
+          stage: "ready",
+          reviewId: copy,
+        }),
+      );
+    }
+  } finally {
+    await close();
+  }
+});
+
 it.each([
   {
     error: new ShareRequestError(
@@ -332,7 +366,9 @@ it.each([
     const started = await api.request("/sharing/import", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ url: `https://app.dev.fast/s/${"u".repeat(43)}` }),
+      body: JSON.stringify({
+        url: `https://app.whiteboard.build/s/${"u".repeat(43)}`,
+      }),
     });
 
     expect(started.status).toBe(202);
@@ -436,7 +472,7 @@ it("reports the saved sign-in and forgets it on sign-out", async () => {
 
   try {
     await writeStoreAuth({
-      origin: "https://app.dev.fast",
+      origin: "https://app.whiteboard.build",
       token: "token",
       login: "Octo Cat",
       githubLogin: "octocat",
@@ -445,7 +481,7 @@ it("reports the saved sign-in and forgets it on sign-out", async () => {
     expect(await (await api.request("/sharing/account")).json()).toEqual({
       account: {
         login: "Octo Cat",
-        origin: "https://app.dev.fast",
+        origin: "https://app.whiteboard.build",
         githubLogin: "octocat",
       },
       pending: false,
