@@ -72,6 +72,7 @@ fn modified() -> FileChange {
         },
         status: FileStatus::Modified,
         tags: vec![],
+        grammar: None,
     }
 }
 

@@ -102,6 +102,17 @@ fn tags_of<'a>(records: &'a [Value], path: &str) -> Vec<&'a str> {
     }
 }
 
+fn grammar_of<'a>(records: &'a [Value], path: &str) -> Option<&'a str> {
+    records[0]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| path_of(&entry["file"]) == path)
+        .unwrap_or_else(|| panic!("{path} is not in the manifest"))
+        .get("grammar")
+        .map(|grammar| grammar.as_str().unwrap())
+}
+
 fn fallback_of<'a>(records: &'a [Value], path: &str) -> Option<&'a str> {
     let record = records
         .iter()
@@ -163,6 +174,37 @@ fn manifest_tags_follow_rules_then_attributes() {
     assert_eq!(fallback_of(&records, "api/service.go"), Some("generated"));
     assert_ne!(fallback_of(&records, "locks/Cargo.lock"), Some("generated"));
     assert_eq!(fallback_of(&records, "src/lib.rs"), None);
+}
+
+#[test]
+fn manifest_names_each_files_grammar() {
+    let fixture = Fixture::new();
+    fixture.write("src/lib.rs", "fn a() -> u32 {\n    1\n}\n");
+    fixture.write("include/view.h", "@interface View\n@end\n");
+    fixture.write("old.py", "def a():\n    return 1\n");
+    fixture.write("notes.txt", "one\n");
+    fixture.write("logo.bin", "\0one\n");
+    let base = fixture.commit();
+
+    fixture.write("src/lib.rs", "fn a() -> u32 {\n    2\n}\n");
+    fixture.write("include/view.h", "@interface View\n- (void)draw;\n@end\n");
+    fs::remove_file(fixture.dir.path().join("repo/old.py")).unwrap();
+    fixture.write("notes.txt", "two\n");
+    fixture.write("logo.bin", "\0two\n");
+    let head = fixture.commit();
+
+    let records = records(&fixture.run(&base, &head));
+    assert_eq!(
+        grammar_of(&records, "src/lib.rs"),
+        Some("tree_sitter_rust_orchard")
+    );
+    assert_eq!(
+        grammar_of(&records, "include/view.h"),
+        Some("tree_sitter_objc")
+    );
+    assert_eq!(grammar_of(&records, "old.py"), Some("tree_sitter_python"));
+    assert_eq!(grammar_of(&records, "notes.txt"), None);
+    assert_eq!(grammar_of(&records, "logo.bin"), None);
 }
 
 /// The bundled classifier's path rules: Linguist's vendor and documentation

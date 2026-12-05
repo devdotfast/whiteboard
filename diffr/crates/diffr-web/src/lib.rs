@@ -8,6 +8,9 @@ use diffr_core::config::{Config, Params};
 use diffr_core::engine::DiffError;
 use diffr_core::options::DiffOptions;
 use diffr_core::pairing::Pairing;
+use diffr_core::parse::guess_language::{grammar_symbol, guess};
+use diffr_core::parse::tree::ParsedSide;
+use diffr_core::parse::tree_sitter_parser;
 use diffr_core::plugin::walk::prepare_for_shape;
 use diffr_core::plugin::MutationFailed;
 use diffr_core::present::present;
@@ -42,6 +45,9 @@ struct Side {
     /// The file's text; absent before it is fetched.
     #[serde(default)]
     text: Option<String>,
+    /// Externally parsed syntax tree and query captures (e.g. from `web-tree-sitter`).
+    #[serde(default)]
+    parsed: Option<ParsedSide>,
 }
 
 /// 0-based half-open line ranges to highlight on each side of a file.
@@ -127,6 +133,7 @@ fn entry(request: &Request) -> anyhow::Result<FileChange> {
         file,
         status: request.status,
         tags: Vec::new(),
+        grammar: None,
     })
 }
 
@@ -136,6 +143,7 @@ fn problem(error: &anyhow::Error) -> Problem {
         match error {
             DiffError::Query(_) => "query_error",
             DiffError::Conflict(_) => "query_conflict",
+            DiffError::Unparsed { .. } => "unparsed",
         }
     } else if error.downcast_ref::<MutationFailed>().is_some() {
         "mutation_failed"
@@ -224,6 +232,7 @@ pub fn shape_json(
         file: file.clone(),
         status,
         tags: Vec::new(),
+        grammar: None,
     };
     let shaped = plugins::ready(present(None, diff, async |mut sides| {
         prepare_for_shape(&mut sides, &highlights.lhs, &highlights.rhs);
@@ -233,6 +242,29 @@ pub fn shape_json(
         file,
         outcome: Outcome::Diff { diff: shaped },
     })?)
+}
+
+#[derive(Serialize)]
+struct FoldQuerySpec<'a> {
+    name: &'a str,
+    text: &'a str,
+}
+
+#[derive(Serialize)]
+struct SubLanguageQuerySpec<'a> {
+    query: &'a str,
+    language: String,
+    grammar: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LanguageQuerySpec<'a> {
+    language: String,
+    grammar: &'static str,
+    highlight_query: &'a str,
+    fold_queries: Vec<FoldQuerySpec<'a>>,
+    sub_languages: Vec<SubLanguageQuerySpec<'a>>,
 }
 
 #[wasm_bindgen]
@@ -269,6 +301,15 @@ impl Differ {
         self.preview_json(requests).map_err(js_error)
     }
 
+    /// Identify a file's language and return the raw `.scm` highlight, fold,
+    /// and sub-language queries so `web-tree-sitter` in JS can parse it without
+    /// duplicating language detection or query files. Returns `"null"` for
+    /// unsupported languages.
+    #[wasm_bindgen(js_name = languageSpec)]
+    pub fn language_spec(&self, path: &str, sample: &str) -> Result<String, JsError> {
+        self.language_spec_json(path, sample).map_err(js_error)
+    }
+
     /// Diff one changed file. `request` is JSON:
     /// `{"status": "modified", "lhs": {"path", "oid", "mode", "text"}, "rhs": {...}}`,
     /// with `lhs` absent for an added file and `rhs` for a deleted one, an
@@ -286,6 +327,40 @@ impl Differ {
     /// Construct a `Differ` with the bundled defaults, callable in native Rust tests.
     pub fn from_default_config() -> anyhow::Result<Self> {
         Self::from_config(None)
+    }
+
+    /// Plain-Rust counterpart of [`Differ::language_spec`].
+    pub fn language_spec_json(&self, path: &str, sample: &str) -> anyhow::Result<String> {
+        let Some(language) = guess(Path::new(path), sample, &[]) else {
+            return Ok("null".to_owned());
+        };
+        let spec = tree_sitter_parser::from_language(language);
+        let fold_queries = self
+            .params
+            .language_query_sources(language)
+            .iter()
+            .map(|source| FoldQuerySpec {
+                name: &source.name,
+                text: &source.text,
+            })
+            .collect();
+        let sub_languages = spec
+            .sub_languages
+            .iter()
+            .map(|sub| SubLanguageQuerySpec {
+                query: sub.query,
+                language: format!("{:?}", sub.parse_as).to_lowercase(),
+                grammar: grammar_symbol(sub.parse_as),
+            })
+            .collect();
+        let payload = LanguageQuerySpec {
+            language: format!("{language:?}").to_lowercase(),
+            grammar: grammar_symbol(language),
+            highlight_query: &spec.highlight_query,
+            fold_queries,
+            sub_languages,
+        };
+        Ok(serde_json::to_string(&payload)?)
     }
 
     /// Plain-Rust counterpart of [`Differ::diff`], callable in native Rust tests.
@@ -343,6 +418,8 @@ impl Differ {
             &classified,
             text(&request.lhs),
             text(&request.rhs),
+            request.lhs.as_ref().and_then(|s| s.parsed.as_ref()),
+            request.rhs.as_ref().and_then(|s| s.parsed.as_ref()),
             request.syntax,
             request.highlights.as_ref(),
             request.context_lines,
@@ -382,6 +459,8 @@ impl Differ {
         classified: &Classified,
         before: &str,
         after: &str,
+        before_parsed: Option<&ParsedSide>,
+        after_parsed: Option<&ParsedSide>,
         syntax: bool,
         highlights: Option<&Highlights>,
         context_lines: Option<u32>,
@@ -418,13 +497,26 @@ impl Differ {
                 parse_unchanged: highlights.is_some(),
                 ..self.options.clone()
             };
-            DiffResult::from_sources_with_options(
-                path,
-                before,
-                after,
-                &diffr_core::parse::native::NativeParser(&self.params),
-                &options,
-            )?
+            let external = diffr_core::parse::tree::ExternalParser {
+                lhs: before_parsed,
+                rhs: after_parsed,
+            };
+            #[cfg(feature = "native-grammars")]
+            let diff_result = if before_parsed.is_some() || after_parsed.is_some() {
+                DiffResult::from_sources_with_options(path, before, after, &external, &options)?
+            } else {
+                DiffResult::from_sources_with_options(
+                    path,
+                    before,
+                    after,
+                    &diffr_core::parse::native::NativeParser(&self.params),
+                    &options,
+                )?
+            };
+            #[cfg(not(feature = "native-grammars"))]
+            let diff_result =
+                DiffResult::from_sources_with_options(path, before, after, &external, &options)?;
+            diff_result
         };
         let diff = project::diff(
             &result,
@@ -452,13 +544,26 @@ impl Differ {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use diffr_core::parse::native::external_side;
     use serde_json::{json, Value};
 
     fn differ(config: Option<&str>) -> Differ {
         Differ::from_config(config).expect("the config loads")
     }
 
-    fn diff(differ: &Differ, request: Value) -> Value {
+    /// Diffs `request` with the trees web-tree-sitter would send for its sides.
+    fn diff(differ: &Differ, mut request: Value) -> Value {
+        for side in ["lhs", "rhs"] {
+            let Some(side) = request.get_mut(side) else {
+                continue;
+            };
+            let path = side["path"].as_str().unwrap().to_owned();
+            let text = side["text"].as_str().unwrap().to_owned();
+            if let Some(language) = guess(Path::new(&path), &text, &[]) {
+                let tree = external_side(&differ.params, language, &text).unwrap();
+                side["parsed"] = serde_json::to_value(tree).unwrap();
+            }
+        }
         serde_json::from_str(
             &differ
                 .diff_json(&request.to_string())
@@ -490,6 +595,18 @@ mod tests {
             .unwrap()
             .is_empty());
         assert_eq!(event["diff"]["stats"]["textual"]["added"], 2);
+    }
+
+    #[test]
+    fn a_parsed_language_without_its_trees_is_an_error() {
+        let request = json!({
+            "status": "modified",
+            "lhs": {"path": "src/a.ts", "text": "const a = 1;\n"},
+            "rhs": {"path": "src/a.ts", "text": "const a = 2;\n"},
+        });
+        let response: Value =
+            serde_json::from_str(&differ(None).diff_json(&request.to_string()).unwrap()).unwrap();
+        assert_eq!(response["event"]["error"]["code"], "unparsed", "{response}");
     }
 
     #[test]

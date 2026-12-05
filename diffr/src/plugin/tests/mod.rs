@@ -119,6 +119,7 @@ pub(crate) fn project_compiled(
         },
         status: FileStatus::Modified,
         tags: Vec::new(),
+        grammar: None,
     };
     let diff = project::diff(
         &result,

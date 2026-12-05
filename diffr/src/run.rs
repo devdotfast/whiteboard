@@ -5,6 +5,7 @@ use crate::engine::DiffError;
 use crate::git::{self, FileError};
 use crate::options::DiffOptions;
 use crate::pairing::Pairing;
+use crate::parse::guess_language::{grammar_symbol, guess};
 use crate::plugin::{Classifier, MutationFailed, Pass, Pipeline};
 use crate::present::{present, visible};
 use crate::protocol::project::{self, Inputs};
@@ -13,6 +14,7 @@ use crate::summary::{DiffResult, FallbackCause, FileContent, FileFormat};
 use crate::tags;
 use std::io::{BufWriter, Write};
 use std::num::NonZeroUsize;
+use std::path::Path;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
 use tokio::task::JoinSet;
@@ -53,6 +55,30 @@ pub(crate) fn classify(
     Ok(())
 }
 
+/// The grammar of `file`'s language, as the diff picks it. A file whose
+/// record will carry a read error has none.
+fn grammar_of(file: &git::File) -> anyhow::Result<Option<String>> {
+    let (before, after) = match file.read() {
+        Ok(sides) => sides,
+        Err(error) if error.downcast_ref::<FileError>().is_some() => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if before.contains(&0) || after.contains(&0) {
+        return Ok(None);
+    }
+    let (Ok(before), Ok(after)) = (std::str::from_utf8(&before), std::str::from_utf8(&after))
+    else {
+        return Ok(None);
+    };
+    // A deleted file has no head: its language comes from what it was.
+    let sample = match file.change.sides {
+        Pairing::LeftOnly { .. } => before,
+        Pairing::RightOnly { .. } | Pairing::Both { .. } => after,
+    };
+    Ok(guess(Path::new(file.change.path()), sample, &[])
+        .map(|language| grammar_symbol(language).to_owned()))
+}
+
 /// Write the start record, each file as it finishes, and the footer.
 /// Records queue without bound, so a slow reader never stalls diffing.
 pub(crate) fn stream(
@@ -71,8 +97,13 @@ pub(crate) fn stream(
         files: listing
             .files
             .iter()
-            .map(|file| file.change.manifest_entry())
-            .collect(),
+            .map(|file| {
+                Ok(FileChange {
+                    grammar: grammar_of(file)?,
+                    ..file.change.manifest_entry()
+                })
+            })
+            .collect::<anyhow::Result<_>>()?,
     };
     let files = listing.files;
     let count = files.len();
@@ -318,6 +349,7 @@ fn wire_error(error: &anyhow::Error) -> Problem {
         match error {
             DiffError::Query(_) => "query_error",
             DiffError::Conflict(_) => "query_conflict",
+            DiffError::Unparsed { .. } => "unparsed",
         }
     } else if error.downcast_ref::<MutationFailed>().is_some() {
         "mutation_failed"

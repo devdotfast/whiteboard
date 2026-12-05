@@ -74,6 +74,7 @@ fn project_file(fixture: &Fixture, params: &Params) -> (FileChange, Pairing<Sour
         },
         status: FileStatus::Modified,
         tags: Vec::new(),
+        grammar: None,
     };
     let diff = project::diff(
         &result,
