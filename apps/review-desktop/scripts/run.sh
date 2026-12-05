@@ -77,6 +77,7 @@ rebuild_review_desktop_outputs "$MONOREPO_ROOT" "$REVIEW_PACKAGE"
 export DEV_FAST_REVIEW_CHECKOUT="$MONOREPO_ROOT"
 if [[ -z "$PACKAGED_ROOT" ]]; then
   node "$APP_DIR/scripts/copy-canvas.mjs"
+  node "$APP_DIR/scripts/copy-diffr-web.mjs"
   export DEV_FAST_REVIEW_SERVER_ENTRY="$REVIEW_SERVER"
   export DEV_FAST_REVIEW_TOOLING_ROOT="$MONOREPO_ROOT"
 fi
