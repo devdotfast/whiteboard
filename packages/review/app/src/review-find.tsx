@@ -440,6 +440,8 @@ function ReviewFindWidget({
           value={query.text}
           onChange={(event) => setText(event.currentTarget.value)}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+
             if (event.key === "Escape") {
               event.preventDefault();
               controller.hideFind();

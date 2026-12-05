@@ -150,6 +150,40 @@ it("steps through matches from the host only while find is open", async () => {
   expect(host.navigateFind(1)).toBe(false);
 });
 
+it("moves one match when Enter confirms an IME composition", async () => {
+  const handle = findHandle();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const host = createReviewFindHost();
+  root = createRoot(container);
+  await act(async () => {
+    root?.render(<FindHarness host={host} handles={[handle]} />);
+  });
+  await act(async () => {
+    host.showFind("Alpha");
+  });
+  await vi.waitFor(() => {
+    expect(findCount(container)?.textContent).toBe("1 of 3");
+  });
+  const input = findInput(container);
+
+  // Chromium on macOS sends the Enter that confirms a Hangul syllable twice:
+  // once while composing, then again once the composition has ended.
+  await act(async () => {
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        isComposing: true,
+      }),
+    );
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+  });
+  expect(findCount(container)?.textContent).toBe("2 of 3");
+});
+
 it("ignores results from an older query generation", async () => {
   let resolveSlow!: (value: { matchCount: number }) => void;
 
@@ -734,12 +768,18 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
   return result;
 }
 
-async function setInput(container: HTMLElement, value: string): Promise<void> {
+function findInput(container: HTMLElement): HTMLInputElement {
   const input = container.querySelector<HTMLInputElement>(
     '.review-find-widget input[aria-label="Find"]',
   );
 
   if (!input) throw new Error("Missing Find input");
+
+  return input;
+}
+
+async function setInput(container: HTMLElement, value: string): Promise<void> {
+  const input = findInput(container);
 
   const setValue = Object.getOwnPropertyDescriptor(
     HTMLInputElement.prototype,
