@@ -419,6 +419,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "console_error_panic_hook"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a06aeb73f470f66dcdbf7223caeebb85984942f22f1adb2a088cf9668146bbbc"
+dependencies = [
+ "cfg-if",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "cpp_demangle"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -765,6 +775,7 @@ dependencies = [
  "cliclack",
  "criterion",
  "diffr-core",
+ "diffr-web",
  "dirs",
  "gix",
  "glob",
@@ -888,6 +899,7 @@ dependencies = [
  "cc",
  "object",
  "rayon",
+ "ruzstd",
  "serde_json",
  "tree-sitter",
  "tree-sitter-ada",
@@ -949,8 +961,47 @@ dependencies = [
  "tree-sitter-yaml",
  "tree-sitter-zig",
  "ts-parser-perl",
+ "wasmparser 0.259.0",
  "zstd",
  "zstd-sys",
+]
+
+[[package]]
+name = "diffr-plugin-classify"
+version = "0.1.1"
+dependencies = [
+ "diffr-plugin-sdk",
+ "regex",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+]
+
+[[package]]
+name = "diffr-plugin-context"
+version = "0.1.1"
+dependencies = [
+ "diffr-plugin-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "diffr-plugin-deleted-bodies"
+version = "0.1.1"
+dependencies = [
+ "diffr-plugin-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "diffr-plugin-removed-runs"
+version = "0.1.1"
+dependencies = [
+ "diffr-plugin-sdk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -958,6 +1009,34 @@ name = "diffr-plugin-sdk"
 version = "0.3.0"
 dependencies = [
  "wit-bindgen 0.62.0",
+]
+
+[[package]]
+name = "diffr-plugin-test-bodies"
+version = "0.1.1"
+dependencies = [
+ "diffr-plugin-sdk",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "diffr-web"
+version = "0.1.24"
+dependencies = [
+ "anyhow",
+ "console_error_panic_hook",
+ "diffr-core",
+ "diffr-plugin-classify",
+ "diffr-plugin-context",
+ "diffr-plugin-deleted-bodies",
+ "diffr-plugin-removed-runs",
+ "diffr-plugin-sdk",
+ "diffr-plugin-test-bodies",
+ "serde",
+ "serde_json",
+ "toml 0.8.23",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -2684,9 +2763,9 @@ dependencies = [
 
 [[package]]
 name = "js-sys"
-version = "0.3.103"
+version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "53b44bfcdb3f8d5837a46dae1ca9660a837176eee74a28b229bc626816589102"
+checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
 dependencies = [
  "cfg-if",
  "futures-util",
@@ -3457,6 +3536,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "ruzstd"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fad02996bfc73da3e301efe90b1837be9ed8f4a462b6ed410aa35d00381de89f"
+
+[[package]]
 name = "ryu"
 version = "1.0.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3594,6 +3679,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6662b5879511e06e8999a8a235d848113e942c9124f211511b16466ee2995f26"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "serde_yaml_ng"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b4db627b98b36d4203a7b458cf3573730f2bb591b28871d916dfa9efabfd41f"
+dependencies = [
+ "indexmap",
+ "itoa",
+ "ryu",
+ "serde",
+ "unsafe-libyaml",
 ]
 
 [[package]]
@@ -4722,6 +4820,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "81e544489bf3d8ef66c953931f56617f423cd4b5494be343d9b9d3dda037b9a3"
 
 [[package]]
+name = "unsafe-libyaml"
+version = "0.2.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
+
+[[package]]
 name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4818,12 +4922,11 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen"
-version = "0.2.126"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b067c0c11094aef6b7a801c1e34a26affafdf3d051dba08456b868789aaf9a4"
+checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
 dependencies = [
  "cfg-if",
- "once_cell",
  "rustversion",
  "wasm-bindgen-macro",
  "wasm-bindgen-shared",
@@ -4831,9 +4934,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro"
-version = "0.2.126"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "167ce5e579f6bcf889c4f7175a8a5a585de84e8ff93976ce393efa5f2837aab1"
+checksum = "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
 dependencies = [
  "quote",
  "wasm-bindgen-macro-support",
@@ -4841,22 +4944,22 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro-support"
-version = "0.2.126"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3997c7839262f4ef12cf90b818d6340c18e80f263f1a94bf157d0ec4420380e"
+checksum = "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
 dependencies = [
  "bumpalo",
  "proc-macro2",
  "quote",
- "syn 2.0.106",
+ "syn 3.0.5",
  "wasm-bindgen-shared",
 ]
 
 [[package]]
 name = "wasm-bindgen-shared"
-version = "0.2.126"
+version = "0.2.130"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc1b4cb0cc549fcf58d7dfc081778139b3d283a081644e833e84682ad71cea24"
+checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
 ]
