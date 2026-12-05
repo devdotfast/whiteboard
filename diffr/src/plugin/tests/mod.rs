@@ -100,7 +100,11 @@ pub(crate) fn project_compiled(
     options: DiffOptions,
 ) -> (FileChange, Pairing<protocol::Source>) {
     let result = crate::summary::DiffResult::from_sources_with_options(
-        path, before, after, params, &options,
+        path,
+        before,
+        after,
+        &diffr_core::parse::native::NativeParser(params),
+        &options,
     )
     .unwrap();
     let file_ref = FileRef {

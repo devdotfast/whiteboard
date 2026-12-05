@@ -499,8 +499,9 @@ mod results {
             byte_limit: 1,
             ..Default::default()
         };
+        let params = crate::config::Params::default();
         let diff = crate::engine::diff_file_content(
-            &crate::config::Params::default(),
+            &crate::parse::native::NativeParser(&params),
             "a.py",
             "x = 1\n",
             "x = 2\n",

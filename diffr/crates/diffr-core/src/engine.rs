@@ -1,7 +1,7 @@
 //! Shared source-to-domain diff computation, independent of CLI and transport.
+use crate::config::ConfigError;
 #[cfg(test)]
-use crate::config::body_params;
-use crate::config::{ConfigError, Params};
+use crate::config::{body_params, Params};
 use crate::constants::Side;
 use crate::diff::changes::ChangeMap;
 use crate::diff::shortest_path::{mark_syntax, ExceededGraphLimit};
@@ -11,7 +11,10 @@ use crate::line_parser;
 use crate::options::DiffOptions;
 use crate::parse::folds;
 use crate::parse::guess_language::{guess, language_name, LanguageOverride};
+#[cfg(test)]
+use crate::parse::native::NativeParser;
 use crate::parse::syntax::{self, init_next_prev};
+use crate::parse::tree::{ParseProvider, ParsedFile};
 use crate::parse::tree_sitter_parser as tsp;
 use crate::summary::{DiffResult, FallbackCause, FileContent, FileFormat, Highlight};
 use humansize::{format_size, FormatSizeOptions, BINARY};
@@ -116,21 +119,28 @@ impl DiffResult {
         rhs: &str,
         params: &Params,
     ) -> Result<Self, DiffError> {
-        Self::from_sources_with_options(path, lhs, rhs, params, &DiffOptions::default())
+        Self::from_sources_with_options(
+            path,
+            lhs,
+            rhs,
+            &NativeParser(params),
+            &DiffOptions::default(),
+        )
     }
 
     pub fn from_sources_with_options(
         path: &str,
         lhs: &str,
         rhs: &str,
-        params: &Params,
+        provider: &impl ParseProvider,
         options: &DiffOptions,
     ) -> Result<Self, DiffError> {
-        diff_file_content(params, path, lhs, rhs, options, &[])
+        diff_file_content(provider, path, lhs, rhs, options, &[])
     }
 }
+
 pub fn diff_file_content(
-    params: &Params,
+    provider: &impl ParseProvider,
     display_path: &str,
     lhs_src: &str,
     rhs_src: &str,
@@ -140,22 +150,6 @@ pub fn diff_file_content(
     // A deleted file's language comes from what it was.
     let guess_src = if rhs_src.is_empty() { lhs_src } else { rhs_src };
     let language = guess(Path::new(display_path), guess_src, overrides);
-    let lang_config = language
-        .map(|lang| params.language(lang).map(|config| (lang, config)))
-        .transpose()?;
-
-    // Highlights come from the same parse as the folds, so a side that
-    // parsed has them whether or not the match runs.
-    let highlights = |lhs_tree: &tree_sitter::Tree, rhs_tree: &tree_sitter::Tree, parser| {
-        if diff_options.syntax {
-            (
-                tsp::highlight_captures(lhs_tree, lhs_src, parser),
-                tsp::highlight_captures(rhs_tree, rhs_src, parser),
-            )
-        } else {
-            (Vec::new(), Vec::new())
-        }
-    };
 
     if lhs_src == rhs_src {
         let file_format = match language {
@@ -164,36 +158,41 @@ pub fn diff_file_content(
         };
         let mut lhs_folds = Vec::new();
         let mut rhs_folds = Vec::new();
-        let (lhs_highlights, rhs_highlights) = match lang_config {
-            Some((_, lang_config))
-                if diff_options.parse_unchanged && diff_options.by_line.is_none() =>
-            {
-                let tree = tsp::to_tree(lhs_src, lang_config.parser);
-                let hl = if diff_options.syntax {
-                    highlights(&tree, &tree, lang_config.parser)
+        let (lhs_highlights, rhs_highlights) = match language {
+            Some(lang) if diff_options.parse_unchanged && diff_options.by_line.is_none() => {
+                if let Some(parsed) = provider.parse_side(lang, Side::Left, lhs_src)? {
+                    let hl = if diff_options.syntax {
+                        let h = parsed.highlights(lhs_src);
+                        (h.clone(), h)
+                    } else {
+                        (Vec::new(), Vec::new())
+                    };
+                    let arena = Arena::new();
+                    if let Ok((lhs, rhs)) = tsp::to_syntax_with_limit(
+                        lhs_src,
+                        rhs_src,
+                        &parsed,
+                        &parsed,
+                        &arena,
+                        diff_options,
+                    ) {
+                        let mut change_map = ChangeMap::default();
+                        unchanged::mark_unchanged(&lhs, &rhs, &mut change_map);
+                        let _ = syntax::change_positions(&lhs, &change_map, &mut lhs_folds);
+                        let _ = syntax::change_positions(&rhs, &change_map, &mut rhs_folds);
+                    }
+                    hl
                 } else {
                     (Vec::new(), Vec::new())
-                };
-                let arena = Arena::new();
-                if let Ok((lhs, rhs)) = tsp::to_syntax_with_limit(
-                    lhs_src,
-                    rhs_src,
-                    &tree,
-                    &tree,
-                    &arena,
-                    lang_config,
-                    diff_options,
-                ) {
-                    let mut change_map = ChangeMap::default();
-                    unchanged::mark_unchanged(&lhs, &rhs, &mut change_map);
-                    let _ = syntax::change_positions(&lhs, &change_map, &mut lhs_folds);
-                    let _ = syntax::change_positions(&rhs, &change_map, &mut rhs_folds);
                 }
-                hl
             }
-            Some((_, lang_config)) if diff_options.syntax => {
-                let tree = tsp::to_tree(lhs_src, lang_config.parser);
-                highlights(&tree, &tree, lang_config.parser)
+            Some(lang) if diff_options.syntax => {
+                if let Some(parsed) = provider.parse_side(lang, Side::Left, lhs_src)? {
+                    let h = parsed.highlights(lhs_src);
+                    (h.clone(), h)
+                } else {
+                    (Vec::new(), Vec::new())
+                }
             }
             _ => (Vec::new(), Vec::new()),
         };
@@ -217,7 +216,7 @@ pub fn diff_file_content(
     let mut lhs_highlights: Vec<Highlight> = Vec::new();
     let mut rhs_highlights: Vec<Highlight> = Vec::new();
     let mut rhs_folds = Vec::new();
-    let (file_format, lhs_positions, rhs_positions) = match lang_config {
+    let (file_format, lhs_positions, rhs_positions) = match language {
         _ if diff_options.by_line.is_some() => {
             let cause = diff_options.by_line.expect("checked above");
             let file_format = FileFormat::TextFallback {
@@ -232,19 +231,40 @@ pub fn diff_file_content(
             let (lhs_positions, rhs_positions) = line_parser::change_positions(lhs_src, rhs_src);
             (file_format, lhs_positions, rhs_positions)
         }
-        Some((language, lang_config)) => {
+        Some(language)
+            if lhs_src.len() > diff_options.byte_limit
+                || rhs_src.len() > diff_options.byte_limit =>
+        {
+            let _ = language;
+            let num_bytes = std::cmp::max(lhs_src.len(), rhs_src.len());
+            let format_options = FormatSizeOptions::from(BINARY).decimal_places(1);
+            let file_format = FileFormat::TextFallback {
+                cause: FallbackCause::ByteLimit,
+                reason: format!(
+                    "{} exceeded diff.byte_limit ({}); raise it in diffr config",
+                    format_size(num_bytes, format_options),
+                    diff_options.byte_limit
+                ),
+            };
+            let (lhs_positions, rhs_positions) = line_parser::change_positions(lhs_src, rhs_src);
+            (file_format, lhs_positions, rhs_positions)
+        }
+        Some(language) => {
             let arena = Arena::new();
-            match tsp::to_tree_with_limit(diff_options, lang_config.parser, lhs_src, rhs_src) {
-                Ok((lhs_tree, rhs_tree)) => {
-                    (lhs_highlights, rhs_highlights) =
-                        highlights(&lhs_tree, &rhs_tree, lang_config.parser);
+            let lhs_parsed = provider.parse_side(language, Side::Left, lhs_src)?;
+            let rhs_parsed = provider.parse_side(language, Side::Right, rhs_src)?;
+            match (lhs_parsed, rhs_parsed) {
+                (Some(lhs_tree), Some(rhs_tree)) => {
+                    if diff_options.syntax {
+                        lhs_highlights = lhs_tree.highlights(lhs_src);
+                        rhs_highlights = rhs_tree.highlights(rhs_src);
+                    }
                     match tsp::to_syntax_with_limit(
                         lhs_src,
                         rhs_src,
                         &lhs_tree,
                         &rhs_tree,
                         &arena,
-                        lang_config,
                         diff_options,
                     ) {
                         Ok((lhs, rhs)) => {
@@ -304,12 +324,10 @@ pub fn diff_file_content(
                                     syntax::change_positions(&rhs, &change_map, &mut rhs_folds);
 
                                 if diff_options.ignore_comments {
-                                    let lhs_comments =
-                                        tsp::comment_positions(&lhs_tree, lhs_src, lang_config);
+                                    let lhs_comments = tsp::comment_positions(&lhs_tree, lhs_src);
                                     lhs_positions.extend(lhs_comments);
 
-                                    let rhs_comments =
-                                        tsp::comment_positions(&rhs_tree, rhs_src, lang_config);
+                                    let rhs_comments = tsp::comment_positions(&rhs_tree, rhs_src);
                                     rhs_positions.extend(rhs_comments);
                                 }
 
@@ -374,7 +392,6 @@ pub fn diff_file_content(
                                 &lhs_tree,
                                 lhs_src,
                                 &arena,
-                                lang_config,
                                 diff_options.ignore_comments,
                             )
                             .map_err(conflict(Side::Left))?;
@@ -382,7 +399,6 @@ pub fn diff_file_content(
                                 &rhs_tree,
                                 rhs_src,
                                 &arena,
-                                lang_config,
                                 diff_options.ignore_comments,
                             )
                             .map_err(conflict(Side::Right))?;
@@ -398,17 +414,8 @@ pub fn diff_file_content(
                         }
                     }
                 }
-                Err(tsp::ExceededByteLimit(num_bytes)) => {
-                    let format_options = FormatSizeOptions::from(BINARY).decimal_places(1);
-                    let file_format = FileFormat::TextFallback {
-                        cause: FallbackCause::ByteLimit,
-                        reason: format!(
-                            "{} exceeded diff.byte_limit ({}); raise it in diffr config",
-                            format_size(num_bytes, format_options),
-                            diff_options.byte_limit
-                        ),
-                    };
-
+                _ => {
+                    let file_format = FileFormat::PlainText;
                     let (lhs_positions, rhs_positions) =
                         line_parser::change_positions(lhs_src, rhs_src);
                     (file_format, lhs_positions, rhs_positions)
