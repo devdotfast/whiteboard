@@ -24,6 +24,7 @@ use std::path::Path;
 use wasm_bindgen::prelude::*;
 
 mod plugins;
+mod utf16;
 
 #[wasm_bindgen]
 pub struct Differ {
@@ -46,6 +47,8 @@ struct Side {
     #[serde(default)]
     text: Option<String>,
     /// Externally parsed syntax tree and query captures (e.g. from `web-tree-sitter`).
+    /// Its byte and column fields arrive in UTF-16 code units of `text`;
+    /// [`Differ::diff_json`] converts them to UTF-8 bytes.
     #[serde(default)]
     parsed: Option<ParsedSide>,
 }
@@ -406,7 +409,12 @@ impl Differ {
                 .and_then(|side| side.text.as_deref())
                 .unwrap_or("")
         }
-        let request: Request = serde_json::from_str(request)?;
+        let mut request: Request = serde_json::from_str(request)?;
+        for side in [&mut request.lhs, &mut request.rhs].into_iter().flatten() {
+            if let Some(parsed) = &mut side.parsed {
+                utf16::to_utf8(parsed, side.text.as_deref().unwrap_or(""), &side.path)?;
+            }
+        }
         let blobs = [&request.lhs, &request.rhs]
             .into_iter()
             .flatten()
@@ -551,6 +559,38 @@ mod tests {
         Differ::from_config(config).expect("the config loads")
     }
 
+    /// Moves a native tree's UTF-8 positions into the UTF-16 code units
+    /// web-tree-sitter counts in.
+    fn as_web_tree_sitter(parsed: &mut Value, text: &str) {
+        let utf16 = |byte: u64| text[..byte as usize].encode_utf16().count() as u64;
+        let mut place = |item: &mut Value| {
+            for (at, col) in [("start_byte", "start_col"), ("end_byte", "end_col")] {
+                let byte = item[at].as_u64().unwrap();
+                if let Some(column) = item.get(col).and_then(Value::as_u64) {
+                    item[col] = json!(utf16(byte) - utf16(byte - column));
+                }
+                item[at] = json!(utf16(byte));
+            }
+        };
+        parsed["tree"]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .for_each(&mut place);
+        parsed["highlights"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .for_each(&mut place);
+        for found in parsed["fold_matches"].as_array_mut().unwrap() {
+            found["captures"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .for_each(&mut place);
+        }
+    }
+
     /// Diffs `request` with the trees web-tree-sitter would send for its sides.
     fn diff(differ: &Differ, mut request: Value) -> Value {
         for side in ["lhs", "rhs"] {
@@ -561,7 +601,9 @@ mod tests {
             let text = side["text"].as_str().unwrap().to_owned();
             if let Some(language) = guess(Path::new(&path), &text, &[]) {
                 let tree = external_side(&differ.params, language, &text).unwrap();
-                side["parsed"] = serde_json::to_value(tree).unwrap();
+                let mut parsed = serde_json::to_value(tree).unwrap();
+                as_web_tree_sitter(&mut parsed, &text);
+                side["parsed"] = parsed;
             }
         }
         serde_json::from_str(
@@ -598,6 +640,40 @@ mod tests {
     }
 
     #[test]
+    fn a_position_past_the_text_is_an_error_and_the_differ_still_works() {
+        let differ = differ(None);
+        for text in ["const a = 1;\n", "const a = \"→\";\n"] {
+            let language = guess(Path::new("src/a.ts"), text, &[]).unwrap();
+            let mut parsed =
+                serde_json::to_value(external_side(&differ.params, language, text).unwrap())
+                    .unwrap();
+            as_web_tree_sitter(&mut parsed, text);
+            let past = text.encode_utf16().count() + 1;
+            parsed["tree"]["nodes"][0]["end_byte"] = json!(past);
+            let request = json!({
+                "status": "added",
+                "rhs": {"path": "src/a.ts", "text": text, "parsed": parsed},
+            });
+            let error = differ.diff_json(&request.to_string()).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("position {past} is past the end of src/a.ts")),
+                "{error}"
+            );
+        }
+        let response = diff(
+            &differ,
+            json!({
+                "status": "modified",
+                "lhs": {"path": "src/a.ts", "text": "const a = \"→\";\n"},
+                "rhs": {"path": "src/a.ts", "text": "const a = \"←\";\n"},
+            }),
+        );
+        assert_eq!(response["event"]["diff"]["type"], "text", "{response}");
+    }
+
+    #[test]
     fn a_parsed_language_without_its_trees_is_an_error() {
         let request = json!({
             "status": "modified",
@@ -626,6 +702,44 @@ mod tests {
         );
         let text = response["event"]["diff"]["rhs"].to_string();
         assert!(text.contains("\"collapsed\":true"), "{text}");
+    }
+
+    #[test]
+    fn utf16_positions_fold_and_highlight_on_their_utf8_bytes() {
+        let mut before = String::from(
+            "// 😀 → arrow\nexport function edgeId(from: N, to: N, element: E) {\n  const id = element.id || `${from.id}→${to.id}`;\n",
+        );
+        for line in 0..20 {
+            before.push_str(&format!("  const v{line} = \"é{line}\";\n"));
+        }
+        before.push_str("  return id;\n}\n");
+        let after = before.replace("return id;", "return id.trim();");
+        let response = diff(
+            &differ(None),
+            json!({
+                "status": "modified",
+                "lhs": {"path": "src/a.ts", "text": before},
+                "rhs": {"path": "src/a.ts", "text": after},
+                "syntax": true,
+            }),
+        );
+        let rhs = &response["event"]["diff"]["rhs"];
+        let span = |line: u64, capture: &str| {
+            rhs["syntax"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|span| span["line"] == line && span["capture"] == capture)
+                .map(|span| (span["start_column"].clone(), span["end_column"].clone()))
+        };
+        let comment = "// 😀 → arrow".len();
+        assert_eq!(
+            span(0, "comment"),
+            Some((json!(0), json!(comment))),
+            "{rhs}"
+        );
+        assert_eq!(span(1, "keyword"), Some((json!(0), json!(6))), "{rhs}");
+        assert!(rhs.to_string().contains("\"collapsed\":true"), "{rhs}");
     }
 
     #[test]
