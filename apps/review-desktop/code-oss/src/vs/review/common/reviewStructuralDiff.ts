@@ -91,15 +91,16 @@ export function structuralContextScopes(diff: StructuralTextDiff) {
  * `opener { ⋯ N lines }`, and the closer text after the pill. Undefined when
  * the fold needs a band: no opener, a summary, or code before its closer.
  */
-function structuralInlineFold(region: StructuralRegion, lines: readonly string[]) {
+function structuralInlineFold(region: StructuralRegion, text: string) {
 	if (region.kind !== "fold" || !region.syntax || bandDetail(region.visibility?.label ?? "")) return undefined;
 	const { start, end } = regionLines(region);
 	const header = region.syntax.start.line, closerLine = region.syntax.end.line;
 	if (closerLine <= header || start !== header + 1 || end > closerLine + 1) return undefined;
-	const text = lines[closerLine] ?? "";
-	const column = utf16Column(text, region.syntax.end.column) - 1;
-	if (text.slice(0, column).trim()) return undefined;
-	return { start: header + 1, end: closerLine + 1, closer: text.slice(column).trim() };
+	const lines = editorLines(text);
+	const lineText = lines[closerLine] ?? "";
+	const column = utf16Column(lineText, editorByteColumn(text, closerLine, region.syntax.end.column)) - 1;
+	if (lineText.slice(0, column).trim()) return undefined;
+	return { start: header + 1, end: closerLine + 1, closer: lineText.slice(column).trim() };
 }
 
 /**
@@ -126,14 +127,14 @@ export interface StructuralFoldable {
  * inner one.
  */
 export function structuralFoldables(source: StructuralSource | undefined): StructuralFoldable[] {
-	const lines = source ? source.text.replace(/\r\n/g, "\n").split("\n") : [];
+	const lines = source ? editorLines(source.text) : [];
 	const found: { foldable: Omit<StructuralFoldable, "chevron">; rank: [number, number, number] }[] = [];
 	const visit = (region: StructuralRegion) => {
 		const { start, end } = regionLines(region);
 		const fold = region.kind === "fold";
 		if ((fold || region.visibility?.collapsed === true || !!region.visibility?.label) && end > start) {
 			const syntax = fold ? region.syntax : undefined;
-			const inline = structuralInlineFold(region, lines);
+			const inline = structuralInlineFold(region, source?.text ?? "");
 			const hidden = inline ? inline.end - inline.start - 1 : 0;
 			found.push({
 				foldable: {
@@ -141,8 +142,8 @@ export function structuralFoldables(source: StructuralSource | undefined): Struc
 					line: syntax ? syntax.start.line : start,
 					rail: syntax && syntax.end.line > syntax.start.line ? { start: syntax.start.line + 1, end: syntax.end.line } : undefined,
 					braces: syntax ? {
-						opener: { line: syntax.start.line + 1, column: utf16Column(lines[syntax.start.line] ?? "", syntax.start.column) - 1 },
-						closer: { line: syntax.end.line + 1, column: utf16Column(lines[syntax.end.line] ?? "", syntax.end.column) },
+						opener: { line: syntax.start.line + 1, column: utf16Column(lines[syntax.start.line] ?? "", editorByteColumn(source?.text ?? "", syntax.start.line, syntax.start.column)) - 1 },
+						closer: { line: syntax.end.line + 1, column: utf16Column(lines[syntax.end.line] ?? "", editorByteColumn(source?.text ?? "", syntax.end.line, syntax.end.column)) },
 					} : undefined,
 					inline: inline && { label: region.visibility?.label || `${hidden} line${hidden === 1 ? "" : "s"}`, closer: inline.closer },
 					collapsedByDefault: region.visibility?.collapsed === true,
@@ -186,13 +187,34 @@ export function utf16Column(text: string, byteColumn: number): number {
 }
 
 /**
+ * diffr keeps a leading UTF-8 BOM in its text and byte columns; Monaco strips it into the
+ * model's separate BOM slot, so editor lines never contain it. A file that starts with a BOM
+ * otherwise fails the snapshot check in the structural diff provider (its diffr text never
+ * equals the model's lines) and every first-line byte column lands one UTF-16 unit too far.
+ */
+const UTF8_BOM_BYTES = 3;
+export function stripUtf8Bom(text: string): string {
+	return text.charCodeAt(0) === 0xFEFF ? text.slice(1) : text;
+}
+
+/** A diffr source's lines as the editor shows them: the BOM is gone from line 0. */
+function editorLines(text: string): string[] {
+	return stripUtf8Bom(text).replace(/\r\n/g, "\n").split("\n");
+}
+
+/** Byte columns on a BOM file's first line count the BOM's 3 bytes; editor columns do not. */
+function editorByteColumn(text: string, line: number, byteColumn: number): number {
+	return text.charCodeAt(0) === 0xFEFF && line === 0 ? Math.max(0, byteColumn - UTF8_BOM_BYTES) : byteColumn;
+}
+
+/**
  * Whole-line tint follows diffr’s structural coverage, matching change counts.
  * Changed token spans supply the stronger tint within those lines.
  */
 export function structuralHighlights(diff: StructuralTextDiff) {
 	function side(source: StructuralSource | undefined, ranges: readonly (readonly [number, number])[]) {
 		if (!source) return { spans: [], lines: [] };
-		const lines = source.text.replace(/\r\n/g, "\n").split("\n");
+		const lines = editorLines(source.text);
 		const changedLines: number[] = [];
 		for (const [start, end] of ranges) {
 			for (let line = start; line < end; line++) changedLines.push(line + 1);
@@ -202,9 +224,9 @@ export function structuralHighlights(diff: StructuralTextDiff) {
 			for (const span of leaf.changed ?? []) {
 				spans.push({
 					startLineNumber: span.line + 1,
-					startColumn: utf16Column(lines[span.line], span.start_column),
+					startColumn: utf16Column(lines[span.line], editorByteColumn(source.text, span.line, span.start_column)),
 					endLineNumber: span.line + 1,
-					endColumn: utf16Column(lines[span.line], span.end_column),
+					endColumn: utf16Column(lines[span.line], editorByteColumn(source.text, span.line, span.end_column)),
 				});
 			}
 		}
@@ -336,8 +358,6 @@ export function structuralContextGaps(
 	};
 	const lhs = knownRegions(diff.lhs?.root, state, includeNested);
 	const rhs = knownRegions(diff.rhs?.root, state, includeNested);
-	const lhsLines = (diff.lhs?.text ?? "").replace(/\r\n/g, "\n").split("\n");
-	const rhsLines = (diff.rhs?.text ?? "").replace(/\r\n/g, "\n").split("\n");
 	// Leaves pair by alignment; folds pair by fold state, the only identity they share across sides.
 	const usedRhs = new Set<StructuralRegion>();
 	const pairs = (left: StructuralRegion, right: StructuralRegion) => {
@@ -352,7 +372,7 @@ export function structuralContextGaps(
 		if (partner) {
 			usedRhs.add(partner.region);
 			// Both sides fold into their header lines, or both keep a band.
-			const leftInline = structuralInlineFold(left, lhsLines), rightInline = structuralInlineFold(partner.region, rhsLines);
+			const leftInline = structuralInlineFold(left, diff.lhs?.text ?? ""), rightInline = structuralInlineFold(partner.region, diff.rhs?.text ?? "");
 			const inline = leftInline && rightInline;
 			const hidden = inline ? leftInline : regionLines(left);
 			const right = inline ? rightInline : regionLines(partner.region);
@@ -381,7 +401,7 @@ export function structuralContextGaps(
 	}
 	for (const { region: right, collapsed } of rhs) {
 		if (usedRhs.has(right)) continue;
-		const inline = structuralInlineFold(right, rhsLines);
+		const inline = structuralInlineFold(right, diff.rhs?.text ?? "");
 		const hidden = inline ?? regionLines(right);
 		const opposite = oppositeSpan(1, hidden);
 		gaps.push({
