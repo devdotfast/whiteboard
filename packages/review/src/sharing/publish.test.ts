@@ -26,7 +26,7 @@ it.each(["dev-fast-review", "dev-fast-review-preview"])(
 
     try {
       await writeStoreAuth({
-        origin: "https://app.dev.fast",
+        origin: "https://app.whiteboard.build",
         token: "fixture",
         login: "fixture",
         savedAt: new Date().toISOString(),
@@ -52,7 +52,7 @@ it.each(["dev-fast-review", "dev-fast-review-preview"])(
 
           return Response.json({
             shareId,
-            url: `https://app.dev.fast/s/${"x".repeat(43)}`,
+            url: `https://app.whiteboard.build/s/${"x".repeat(43)}`,
           });
         },
       });
@@ -66,7 +66,7 @@ it.each(["dev-fast-review", "dev-fast-review-preview"])(
       const version = fixture.store.read(fixture.reviewId).version;
       expect(await response.json()).toEqual({
         shareId,
-        url: `https://app.dev.fast/s/${"x".repeat(43)}${protocol === "dev-fast-review-preview" ? "?app=preview" : ""}`,
+        url: `https://app.whiteboard.build/s/${"x".repeat(43)}${protocol === "dev-fast-review-preview" ? "?app=preview" : ""}`,
         version,
       });
       expect(published).toEqual([{ reviewId: fixture.reviewId, version }]);
@@ -116,7 +116,7 @@ it.each([
 
     try {
       const auth = {
-        origin: "https://app.dev.fast",
+        origin: "https://app.whiteboard.build",
         token: randomUUID(),
         login: "fixture",
         savedAt: new Date().toISOString(),
@@ -163,7 +163,7 @@ it("signs the user out when the share service rejects the stored token", async (
 
   try {
     await writeStoreAuth({
-      origin: "https://app.dev.fast",
+      origin: "https://app.whiteboard.build",
       token: "expired",
       login: "fixture",
       savedAt: new Date().toISOString(),

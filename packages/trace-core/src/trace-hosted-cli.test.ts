@@ -35,7 +35,7 @@ import {
   traceConfigPath,
 } from "./trace-storage/config";
 
-const ORIGIN = "https://app.dev.fast";
+const ORIGIN = "https://app.whiteboard.build";
 
 const STORE_ID = "0123456789abcdef0123456789abcdef";
 

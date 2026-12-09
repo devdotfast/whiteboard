@@ -34,7 +34,7 @@ describe("store-auth", () => {
   it("writes auth.json under DEV_REVIEW_HOME with mode 0600", async () => {
     vi.stubEnv("DEV_REVIEW_HOME", tmp);
     await writeStoreAuth({
-      origin: "https://app.dev.fast",
+      origin: "https://app.whiteboard.build",
       token: "t",
       login: "dev",
       savedAt: "2026-09-02T00:00:00Z",
@@ -47,15 +47,17 @@ describe("store-auth", () => {
   it("treats a login for an invalid origin as no login", async () => {
     vi.stubEnv("DEV_REVIEW_HOME", tmp);
     await writeStoreAuth({
-      origin: "https://App.dev.fast/",
+      origin: "https://App.whiteboard.build/",
       token: "t",
       login: "dev",
       savedAt: "2026-09-02T00:00:00Z",
     });
-    expect((await readStoreAuth())?.origin).toBe("https://app.dev.fast");
+    expect((await readStoreAuth())?.origin).toBe(
+      "https://app.whiteboard.build",
+    );
     await expect(
       writeStoreAuth({
-        origin: "https://app.dev.fast/api",
+        origin: "https://app.whiteboard.build/api",
         token: "t",
         login: "dev",
         savedAt: "2026-09-02T00:00:00Z",
@@ -90,7 +92,7 @@ describe("store-auth", () => {
 
       if (expired)
         await writeStoreAuth({
-          origin: "https://app.dev.fast",
+          origin: "https://app.whiteboard.build",
           token: "expired",
           login: "old",
           savedAt: "2026-09-02T00:00:00Z",
@@ -104,7 +106,7 @@ describe("store-auth", () => {
           device_code: "dc",
           user_code: "ABCD-1234",
           verification_uri_complete:
-            "https://app.dev.fast/device?user_code=ABCD-1234",
+            "https://app.whiteboard.build/device?user_code=ABCD-1234",
           expires_in: 900,
           interval: 1,
         }),

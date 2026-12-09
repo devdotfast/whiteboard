@@ -30,7 +30,7 @@ export const traceStoreNameSchema = z.enum(["s3", "hosted"]);
 export type TraceStoreName = z.infer<typeof traceStoreNameSchema>;
 
 /** The hosted origin used when a file names none. */
-export const DEFAULT_HOSTED_ORIGIN = "https://app.dev.fast";
+export const DEFAULT_HOSTED_ORIGIN = "https://app.whiteboard.build";
 
 export const s3CaptureSchema = z.object({
   enabled: z.boolean(),

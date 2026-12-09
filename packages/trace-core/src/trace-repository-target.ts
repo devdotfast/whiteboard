@@ -14,7 +14,7 @@ import * as z from "zod";
 
 import { writePrivateJsonAtomic } from "./atomic-write";
 import { StoreApiError, type StoreClient } from "./store-client";
-import { normalizeStoreOrigin } from "./store-origin";
+import { normalizeStoreOrigin, storeOriginKey } from "./store-origin";
 import {
   type TraceRepositoryConsent,
   findTraceRepository,
@@ -46,8 +46,9 @@ export function traceTargetKey(
     throw new Error("The trace repository id must be a positive integer.");
   }
 
-  const origin = normalizeStoreOrigin(target.origin);
-  const digest = createHash("sha256").update(origin).digest("hex");
+  const digest = createHash("sha256")
+    .update(storeOriginKey(target.origin))
+    .digest("hex");
 
   return `${digest.slice(0, 16)}/r${target.repositoryId}`;
 }
@@ -77,7 +78,7 @@ async function cachedTargetPath(
   if (!commonDir) return null;
 
   const key = createHash("sha256")
-    .update(`${origin}\n${commonDir}`)
+    .update(`${storeOriginKey(origin)}\n${commonDir}`)
     .digest("hex");
 
   return path.join(devHome, "trace", "targets", `${key}.json`);
@@ -139,7 +140,7 @@ export async function readCachedTraceRepositoryTarget(input: {
     return null;
   }
 
-  if (parsed.origin !== origin) return null;
+  if (normalizeStoreOrigin(parsed.origin) !== origin) return null;
   const checkout = await inferRepoFromGit(input.cwd).catch(() => null);
 
   if (
@@ -150,7 +151,7 @@ export async function readCachedTraceRepositoryTarget(input: {
   }
 
   return {
-    origin: parsed.origin,
+    origin,
     repositoryId: parsed.repositoryId,
     storeId: parsed.storeId,
     name: parsed.name,
