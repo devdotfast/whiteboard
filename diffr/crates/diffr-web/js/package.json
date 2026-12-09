@@ -1,0 +1,42 @@
+{
+  "name": "@dev.fast/diffr-web",
+  "version": "0.1.26",
+  "description": "diffr in the browser: wasm-bindgen bindings, Web Worker entrypoint, and async worker client",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/devdotfast/whiteboard.git",
+    "directory": "diffr/crates/diffr-web/js"
+  },
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./worker": {
+      "types": "./dist/diffr-web-worker.d.ts",
+      "import": "./dist/diffr-web-worker.js",
+      "default": "./dist/diffr-web-worker.js"
+    },
+    "./bindings": {
+      "types": "./dist/diffr_web.d.ts",
+      "import": "./dist/diffr_web.js",
+      "default": "./dist/diffr_web.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "web-tree-sitter": ">=0.25.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

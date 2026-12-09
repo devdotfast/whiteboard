@@ -271,11 +271,39 @@ jobs:
           gh release create "$RELEASE_TAG" dist/* --verify-tag --draft --latest=false --title "$RELEASE_TAG" --generate-notes
           gh release edit "$RELEASE_TAG" --draft=false --latest=false
 
+  build_web:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+        working-directory: diffr
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install wasm-bindgen-cli
+        run: cargo install wasm-bindgen-cli --version 0.2.129 --locked
+      - name: Build diffr-web bindings
+        run: cargo xtask build-web --out-dir target/diffr-web
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diffr-web
+          path: |
+            diffr/target/diffr-web/diffr_web.js
+            diffr/target/diffr-web/diffr_web.d.ts
+            diffr/target/diffr-web/diffr_web_bg.wasm.d.ts
+            diffr/target/diffr-web/diffr_web_bg.wasm
+          if-no-files-found: error
+
   npm:
-    needs: [packaging, verify_crates, crates, publish]
+    needs: [packaging, verify_crates, crates, publish, build_web]
     if: >-
       always() && needs.packaging.result == 'success' && needs.verify_crates.result == 'success' &&
-      needs.crates.result == 'success' &&
+      needs.crates.result == 'success' && needs.build_web.result == 'success' &&
       (needs.publish.result == 'success' || github.event_name == 'workflow_dispatch')
     defaults:
       run:
@@ -300,10 +328,15 @@ jobs:
         with:
           name: release
           path: diffr/dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: diffr-web
+          path: diffr/target/diffr-web
       - name: Stage and verify npm packages
         run: |
           VERSION=$(node -p "require('./diffr-ts/package.json').version")
           python3 scripts/release.py npm --version "$VERSION" --dist dist --output npm
+          python3 scripts/release.py npm-web --version "$VERSION" --web-dist target/diffr-web --output npm
           for package in npm/*/ diffr-ts/; do
             npm pack "./$package" --dry-run
           done
@@ -347,15 +380,20 @@ jobs:
           cd "$RUNNER_TEMP"
           npm init -y >/dev/null
           for _ in 1 2 3 4 5 6; do
-            npm install --no-audit --no-fund "@dev.fast/diffr@$VERSION" zod && break
+            npm install --no-audit --no-fund "@dev.fast/diffr@$VERSION" "@dev.fast/diffr-web@$VERSION" zod web-tree-sitter && break
             sleep 20
           done
           node --input-type=module -e "
             import { execFileSync } from 'node:child_process';
             import { diffrBinaryPath } from '@dev.fast/diffr';
+            import { DiffrWeb, DiffrWebWorkerClient } from '@dev.fast/diffr-web';
+            import { attachDiffrWebWorker } from '@dev.fast/diffr-web/worker';
             const binary = diffrBinaryPath();
             if (!binary) throw new Error('no platform package installed');
             const version = execFileSync(binary, ['--version'], { encoding: 'utf8' }).trim();
             if (version !== 'diffr $VERSION') throw new Error(version);
+            if (typeof DiffrWeb !== 'function' || typeof DiffrWebWorkerClient !== 'function' || typeof attachDiffrWebWorker !== 'function') {
+              throw new Error('diffr-web exports missing');
+            }
             console.log(binary, version);
           "
