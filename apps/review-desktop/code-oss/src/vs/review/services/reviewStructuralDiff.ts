@@ -26,6 +26,7 @@ import {
 	structuralContextScopes,
 	structuralRows,
 	structuralHighlights,
+	stripUtf8Bom,
 	type StructuralGap,
 } from "../common/reviewStructuralDiff.js";
 import { EndOfLinePreference, type ITextModel } from "../../editor/common/model.js";
@@ -130,7 +131,9 @@ let structuralViewId = 0;
 /** Edits only the span that differs, so Monaco keeps the diff, folds and scroll around it. */
 function replaceText(model: ITextModel, text: string): void {
 	const before = model.getValue(EndOfLinePreference.LF);
-	const after = text.replace(/\r\n/g, "\n");
+	// The model never holds diffr's leading BOM (Monaco keeps it in a separate slot), so
+	// compare against the BOM-less text; otherwise every refresh inserts a spurious BOM edit.
+	const after = stripUtf8Bom(text).replace(/\r\n/g, "\n");
 	if (before === after) return;
 	const shorter = Math.min(before.length, after.length);
 	let head = 0;
@@ -175,8 +178,8 @@ export class StructuralDiffProvider implements IDocumentDiffProvider {
 		}
 		const diff = path === undefined ? undefined : this.session.getTextDiff(path);
 		if (!diff) throw new Error("diffr did not supply a result for this file.");
-		const left = (diff.lhs?.text ?? "").replace(/\r\n/g, "\n");
-		const right = (diff.rhs?.text ?? "").replace(/\r\n/g, "\n");
+		const left = stripUtf8Bom(diff.lhs?.text ?? "").replace(/\r\n/g, "\n");
+		const right = stripUtf8Bom(diff.rhs?.text ?? "").replace(/\r\n/g, "\n");
 		if (
 			original.getLinesContent().join("\n") !== left ||
 			modified.getLinesContent().join("\n") !== right

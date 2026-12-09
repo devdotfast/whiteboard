@@ -172,6 +172,31 @@ test("Tree-sitter byte offsets convert to Monaco UTF-16 columns", () => {
 	assert.equal(utf16Column("a😀éz", 7), 5);
 });
 
+test("a BOM file's first-line token highlights land on the editor's BOM-less columns", () => {
+	// diffr keeps the BOM in its text and byte columns (the changed span starts at byte 3, after
+	// the BOM); Monaco strips the BOM from the editor model, so the span must shift to column 1.
+	const bom = "\uFEFF";
+	const source = text([`${bom}const x = 1;`, "const y = 2;"], [
+		leaf(1, 0, 1, { changed: [{ line: 0, start_column: 3, end_column: 8 }] }),
+		leaf(2, 1, 2, { changed: [{ line: 1, start_column: 0, end_column: 5 }] }),
+	]);
+	const diff: StructuralTextDiff = {
+		type: "text", structural_changes: { base: [[0, 2]], head: [[0, 2]] },
+		stats,
+		lhs: source, rhs: source,
+	};
+	const paint = structuralHighlights(diff);
+	assert.deepEqual(paint.originalLines, [1, 2]);
+	assert.deepEqual(paint.modifiedLines, [1, 2]);
+	assert.deepEqual(paint.original, [
+		{ startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 6 },
+		{ startLineNumber: 2, startColumn: 1, endLineNumber: 2, endColumn: 6 },
+	]);
+	assert.deepEqual(paint.modified, [
+		{ startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 6 },
+		{ startLineNumber: 2, startColumn: 1, endLineNumber: 2, endColumn: 6 },
+	]);
+});
 
 test("every collapsed region becomes a labelled band: paired across sides, or one-sided at the aligned line", () => {
 	const pseudocode = "// pseudocode\nif not key: return None\nreturn call(key)";
