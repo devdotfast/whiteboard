@@ -765,7 +765,7 @@ checksum = "6184e33543162437515c2e2b48714794e37845ec9851711914eec9d308f6ebe8"
 
 [[package]]
 name = "diffr-cli"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -801,7 +801,7 @@ dependencies = [
 
 [[package]]
 name = "diffr-core"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "anyhow",
  "bumpalo",
@@ -894,7 +894,7 @@ dependencies = [
 
 [[package]]
 name = "diffr-grammars"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "cc",
  "object",
@@ -1022,7 +1022,7 @@ dependencies = [
 
 [[package]]
 name = "diffr-web"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
