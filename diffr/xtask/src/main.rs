@@ -290,7 +290,12 @@ fn build_web(root: &Path, out_dir: &Path) -> Result<()> {
         "Running wasm-bindgen (install it with `cargo install wasm-bindgen-cli --version 0.2.129`)",
     )?;
     // The bindings' client and Web Worker wrapper: loads grammars and parses with web-tree-sitter.
-    for file in ["diffr-web.ts", "diffr-web-worker.ts", "diffr-web-client.ts"] {
+    for file in [
+        "index.ts",
+        "diffr-web.ts",
+        "diffr-web-worker.ts",
+        "diffr-web-client.ts",
+    ] {
         std::fs::copy(
             root.join("crates/diffr-web/js").join(file),
             out_dir.join(file),

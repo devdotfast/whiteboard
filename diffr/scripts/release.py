@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tarfile
 
@@ -69,6 +70,42 @@ def npm(version, dist, output):
     manifest_path.write_text(json.dumps(main, indent=2) + "\n")
 
 
+def npm_web(version, web_dist, output):
+    """Stage @dev.fast/diffr-web from crates/diffr-web/js and wasm-bindgen outputs."""
+    src_dir = ROOT / "crates" / "diffr-web" / "js"
+    manifest = json.loads((src_dir / "package.json").read_text())
+    if manifest["version"] != version:
+        raise ValueError(
+            f"crates/diffr-web/js/package.json is {manifest['version']}, release is {version}"
+        )
+    stage = output / "diffr-web"
+    if stage.exists():
+        shutil.rmtree(stage)
+    stage.mkdir(parents=True)
+    for name in ("package.json", "README.md", "tsconfig.json"):
+        shutil.copy2(src_dir / name, stage / name)
+    for name in ("LICENSE", "NOTICE"):
+        shutil.copy2(ROOT / name, stage / name)
+    ts_files = ("index.ts", "diffr-web.ts", "diffr-web-client.ts", "diffr-web-worker.ts")
+    for name in ts_files:
+        shutil.copy2(src_dir / name, stage / name)
+    # Copy wasm-bindgen JS/type outputs (intentionally excluding diffr_web_bg.wasm, which stays on R2).
+    bindgen_files = ("diffr_web.js", "diffr_web.d.ts", "diffr_web_bg.wasm.d.ts")
+    for name in bindgen_files:
+        src = web_dist / name
+        if not src.is_file():
+            raise FileNotFoundError(f"missing wasm-bindgen output: {src}")
+        shutil.copy2(src, stage / name)
+    tsc = ROOT.parent / "node_modules" / ".bin" / "tsc"
+    subprocess.run([str(tsc), "-p", str(stage / "tsconfig.json")], check=True)
+    dist = stage / "dist"
+    for name in bindgen_files:
+        shutil.copy2(stage / name, dist / name)
+        (stage / name).unlink()
+    for name in (*ts_files, "tsconfig.json"):
+        (stage / name).unlink()
+
+
 def formula(version, output):
     checksums = {}
     for target in TARGETS:
@@ -126,12 +163,13 @@ end
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("pack", "formula", "npm"))
+    parser.add_argument("command", choices=("pack", "formula", "npm", "npm-web"))
     parser.add_argument("--version", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--target", choices=TARGETS)
     parser.add_argument("--install", type=Path)
     parser.add_argument("--dist", type=Path, help="release archives, for npm")
+    parser.add_argument("--web-dist", type=Path, help="xtask build-web output, for npm-web")
     args = parser.parse_args()
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
         parser.error("version must be a stable X.Y.Z release")
@@ -144,5 +182,9 @@ if __name__ == "__main__":
         if not args.dist:
             parser.error("npm requires --dist")
         npm(args.version, args.dist, args.output)
+    elif args.command == "npm-web":
+        if not args.web_dist:
+            parser.error("npm-web requires --web-dist")
+        npm_web(args.version, args.web_dist.resolve(), args.output)
     else:
         formula(args.version, args.output)
