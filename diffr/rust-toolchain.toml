@@ -1,5 +1,5 @@
 [toolchain]
 channel = "1.99.0"
-targets = ["wasm32-wasip2"]
+targets = ["wasm32-wasip2", "wasm32-unknown-unknown"]
 components = ["rustfmt", "rust-src", "rust-analyzer"]
 profile = "minimal"
