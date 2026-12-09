@@ -285,7 +285,8 @@ jobs:
       - name: Install wasm32-unknown-unknown target and wasm-bindgen-cli
         run: |
           rustup target add wasm32-unknown-unknown
-          cargo install wasm-bindgen-cli --version 0.2.129 --locked
+          WASM_BINDGEN_VERSION=$(cargo metadata --format-version 1 --locked | python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "wasm-bindgen"), end="")')
+          cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
       - name: Build diffr-web bindings
         run: cargo xtask build-web --out-dir target/diffr-web
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
