@@ -1458,35 +1458,40 @@ export function parseGitRemoteSlug(
   return githubHosts.has(parsed.host) ? parsed.slug : null;
 }
 
+/**
+ * Parses `git diff --name-status -z` output: NUL-separated fields, with two
+ * paths after a rename or copy status.
+ */
 export function parseGitDiffNameStatus(output: string): DiffNameStatus {
   const changedFiles = new Set<string>();
   const deletedFiles = new Set<string>();
+  const fields = output.split("\0");
 
-  for (const line of output.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    const [status, firstPath, secondPath] = line.split("\t");
+  for (let index = 0; index < fields.length; ) {
+    const status = fields[index++]?.replace(/^\n+/u, "");
 
-    if (!status || !firstPath) continue;
+    if (!status) continue;
     const kind = status[0];
 
-    if (kind === "D") {
-      deletedFiles.add(firstPath);
-      continue;
-    }
+    if (kind === "R" || kind === "C") {
+      const firstPath = fields[index++];
+      const secondPath = fields[index++];
 
-    if (kind === "R") {
-      deletedFiles.add(firstPath);
+      if (kind === "R" && firstPath) deletedFiles.add(firstPath);
 
       if (secondPath) changedFiles.add(secondPath);
       continue;
     }
 
-    if (kind === "C") {
-      changedFiles.add(secondPath ?? firstPath);
-      continue;
-    }
+    const file = fields[index++];
 
-    changedFiles.add(firstPath);
+    if (!file) continue;
+
+    if (kind === "D") {
+      deletedFiles.add(file);
+    } else {
+      changedFiles.add(file);
+    }
   }
 
   return {
@@ -1551,11 +1556,12 @@ async function readGitDiffNameStatus(input: {
         input.rootPath,
         "diff",
         "--name-status",
+        "-z",
         "--diff-filter=ACDMRTUXB",
         ...refRange,
         "--",
       ],
-      { cwd: input.rootPath, maxBuffer: 25 * 1024 * 1024 },
+      { cwd: input.rootPath, maxBuffer: 25 * 1024 * 1024, trim: false },
     ),
   );
 }
