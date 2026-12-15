@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -286,6 +286,41 @@ describe("local vcs", () => {
         paths: ["src/base-only.ts"],
       }),
     ).resolves.toContain("deleted file mode");
+  });
+
+  it("reports real paths for non-ASCII and special-character names in name-status", async () => {
+    const rootPath = await mkdtemp(path.join(tmpdir(), "local-vcs-name-z-"));
+
+    try {
+      execGit(rootPath, ["init"]);
+      execGit(rootPath, ["config", "user.email", "test@example.com"]);
+      execGit(rootPath, ["config", "user.name", "Test User"]);
+      execGit(rootPath, ["config", "core.quotePath", "true"]);
+      writeFileSync(path.join(rootPath, "gone-é.txt"), "bye\n");
+      writeFileSync(
+        path.join(rootPath, "keep.txt"),
+        "keep this line\n".repeat(20),
+      );
+      execGit(rootPath, ["add", "."]);
+      execGit(rootPath, ["commit", "-m", "initial"]);
+      const baseRef = execGitOutput(rootPath, ["rev-parse", "HEAD"]);
+
+      execGit(rootPath, ["rm", "gone-é.txt"]);
+      execGit(rootPath, ["mv", "keep.txt", 'tab\there "q" \\ é.txt']);
+      writeFileSync(path.join(rootPath, "café.txt"), "hello\n");
+      execGit(rootPath, ["add", "."]);
+      execGit(rootPath, ["commit", "-m", "change"]);
+      const headRef = execGitOutput(rootPath, ["rev-parse", "HEAD"]);
+
+      await expect(
+        diffNameStatus({ rootPath, baseRef, headRef, mergeBase: false }),
+      ).resolves.toEqual({
+        changedFiles: ["café.txt", 'tab\there "q" \\ é.txt'],
+        deletedFiles: ["gone-é.txt", "keep.txt"],
+      });
+    } finally {
+      await rm(rootPath, { recursive: true, force: true });
+    }
   });
 
   it("reads patch-free Git file summaries with statuses, renames, binary files, and exact counts", async () => {
