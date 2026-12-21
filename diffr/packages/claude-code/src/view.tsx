@@ -28,7 +28,7 @@ const DiffView: ClientModule = (props, surface) => {
   const state = local;
   const send = (input: Input | undefined, hover?: Hover | null) => {
     const { instance } = state;
-    const acked = frame.acks[instance] ?? 0;
+    const acked = frame.acks?.[instance] ?? 0;
     state.pending = state.pending.filter(([at]) => at > acked);
     if (input) state.pending.push([++state.seq, input]);
     const inputs = [...state.pending];
