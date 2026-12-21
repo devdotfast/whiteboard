@@ -1,4 +1,4 @@
-IMPORTANT: ASK FOR PERMISSION BEFORE EDITING README.md. YOU PROBABLY DON'T NEED TO.
+Do not edit README.md without asking the user first.
 
 ## Design system and UI
 
@@ -55,7 +55,7 @@ Cover each in `authoring-capabilities.test.ts` and `headless-host.test.ts`.
 
 ## Testing
 
-Do not add [Change Detector Tests](https://testing.googleblog.com/2015/01/testing-on-toilet-change-detector-tests.html). If you come across one, instead of updating it as part of a change, delete it. Check with the author if it should be replaced, do not assume it should be.
+Do not add [Change Detector Tests](https://testing.googleblog.com/2015/01/testing-on-toilet-change-detector-tests.html). If you come across one, do not update or delete it as part of a change. Ask the author whether it should be replaced or deleted; do not assume either.
 
 - Check UI changes in an isolated Desktop launched with
   `DEV_FAST_REVIEW_DESKTOP_BACKGROUND=1`: light/dark themes, narrow layouts,

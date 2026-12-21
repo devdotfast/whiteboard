@@ -93,7 +93,8 @@ touched and the originals are re-verified afterwards.
 
 Test behavior, not implementation. Do not add
 [change detector tests](https://testing.googleblog.com/2015/01/testing-on-toilet-change-detector-tests.html).
-If you find one, delete it instead of updating it, and say so in your pull
+If you find one, do not update or delete it as part of your change. Ask the
+author whether it should be replaced or deleted, and say so in your pull
 request.
 
 ## Pull requests
